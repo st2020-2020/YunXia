@@ -23,5 +23,6 @@ import kotlinx.serialization.Serializable
 @Serializable data object AccountsRoute
 @Serializable data object SecurityCheckRoute
 @Serializable data object QuickUploadRoute
+@Serializable data object BackupRoute
 
 fun Location.toRoute() = BrowserRoute(bucket.name, bucket.region, prefix)

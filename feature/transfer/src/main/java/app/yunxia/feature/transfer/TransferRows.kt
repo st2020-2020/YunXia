@@ -54,6 +54,8 @@ internal class TransfersActions(
     val onViewSource: (TransferTask, String) -> Unit = { _, _ -> },
     val onDetails: (TransferGroup) -> Unit = {},
     val onShowError: (TransferTask) -> Unit = {},
+    val onOpenBackup: () -> Unit = {},
+    val onToggleBackup: (BackupToggle) -> Unit = {},
 )
 
 private fun directionIcon(direction: TransferDirection) = when (direction) {

@@ -33,7 +33,7 @@ fun SettingsScreen(
     shortcuts: SettingsShortcuts,
 ) {
     val graph = LocalDataGraph.current
-    val vm = viewModel { SettingsViewModel(graph.settings, graph.accounts, graph.security) }
+    val vm = viewModel { SettingsViewModel(graph.settings, graph.accounts, graph.security, graph.backup) }
     val state by vm.state.collectAsStateWithLifecycle()
     val id = state.currentAccount?.id ?: return
     val history by remember(id) { graph.history.observe(id) }.collectAsStateWithLifecycle()

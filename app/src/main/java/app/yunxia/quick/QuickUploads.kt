@@ -22,6 +22,8 @@ import kotlinx.coroutines.withContext
 /** Intent actions understood by MainActivity (also used by the static shortcuts). */
 internal const val ACTION_OPEN_QUICK_UPLOAD = "app.yunxia.action.OPEN_QUICK_UPLOAD"
 internal const val ACTION_OPEN_TRANSFERS = "app.yunxia.action.OPEN_TRANSFERS"
+/** Tap action of the 相册备份 notification (set by the data layer). */
+internal const val ACTION_OPEN_BACKUP = "app.yunxia.action.OPEN_BACKUP"
 
 /** Result of handing files to the quick-upload pipeline. */
 internal sealed interface QuickOutcome {

@@ -47,6 +47,7 @@ internal fun TransfersContent(
     snackbarHostState: SnackbarHostState,
     now: Long,
     modifier: Modifier = Modifier,
+    backup: BackupCardUi? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -61,6 +62,7 @@ internal fun TransfersContent(
                 }
             }
             if (state.groups.isEmpty()) {
+                backup?.let { BackupSummaryCard(it, actions.onOpenBackup, actions.onToggleBackup) }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyState(
                         YunxiaIcons.Transfer, if (state.loaded) "暂无传输任务" else "正在读取传输记录",
@@ -71,6 +73,9 @@ internal fun TransfersContent(
                 return@Column
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                backup?.let { card ->
+                    item(key = "backup-card") { BackupSummaryCard(card, actions.onOpenBackup, actions.onToggleBackup) }
+                }
                 for (section in TransferSection.entries) {
                     val groups = state.groups.filter { it.section == section }
                     if (groups.isEmpty()) continue

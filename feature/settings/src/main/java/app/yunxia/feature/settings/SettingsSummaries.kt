@@ -1,8 +1,12 @@
 package app.yunxia.feature.settings
 
+import app.yunxia.core.data.BackupConfig
+import app.yunxia.core.data.BackupState
+import app.yunxia.core.data.BackupStatus
 import app.yunxia.core.data.QuickUploadSettings
 import app.yunxia.core.data.RiskLevel
 import app.yunxia.core.data.SecurityReport
+import app.yunxia.core.designsystem.format.formatShortDate
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -35,4 +39,44 @@ internal fun hasHighRisk(report: SecurityReport?): Boolean = report != null && r
 internal fun quickUploadSubtitle(q: QuickUploadSettings): String {
     val location = q.location
     return if (!q.configured || location == null) "未设置" else location.bucket.name + "/" + location.prefix
+}
+
+/**
+ * Subtitle of 相册备份: 「已开启 · 上次 21:14 · 待备份 3」 / 「正在备份 23 / 120」 / 「已暂停」 /
+ * 「需要处理」 / 「未开启」 / 「已关闭 · 备份目标账号已删除」. Today's time is shown as HH:mm, older ones as a short date.
+ */
+internal fun backupSubtitle(
+    config: BackupConfig,
+    status: BackupStatus,
+    nowMillis: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    if (!config.enabled || status.state == BackupState.Off) {
+        // The app turned it off itself (its target account was removed): say why, as the spec asks.
+        return status.error?.let { "已关闭 · ${it.title}" } ?: "未开启"
+    }
+    return when (status.state) {
+        BackupState.Off -> "未开启"
+        BackupState.NeedsAttention, BackupState.NeedsPermission -> "需要处理"
+        BackupState.Paused -> "已暂停"
+        BackupState.Scanning -> "正在检查新照片"
+        BackupState.Running ->
+            if (status.runTotal > 0) "正在备份 ${status.runDone} / ${status.runTotal}" else "正在备份"
+        BackupState.WaitingForWifi -> "等待 Wi-Fi"
+        BackupState.WaitingForCharging -> "等待充电"
+        BackupState.WaitingForNetwork -> "等待网络"
+        BackupState.Idle -> buildList {
+            add("已开启")
+            status.lastCompletedAtMillis?.let { add("上次 " + lastTimeLabel(it, nowMillis, zone)) }
+            if (status.pendingCount > 0) add("待备份 ${status.pendingCount}")
+        }.joinToString(" · ")
+    }
+}
+
+private val TimeOnly = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+
+private fun lastTimeLabel(thenMillis: Long, nowMillis: Long, zone: ZoneId): String {
+    val then = Instant.ofEpochMilli(thenMillis).atZone(zone)
+    val today = then.toLocalDate() == Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    return if (today) TimeOnly.format(then) else formatShortDate(thenMillis, nowMillis, zone)
 }

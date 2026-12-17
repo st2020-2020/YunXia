@@ -123,6 +123,10 @@ internal fun SettingsContent(
                 YunxiaIcons.Photo, "快速上传", shortcuts.onQuickUpload,
                 subtitle = quickUploadSubtitle(s.quickUpload),
             )
+            SettingsRow(
+                YunxiaIcons.Camera, "相册备份", shortcuts.onBackup,
+                subtitle = backupSubtitle(state.backupConfig, state.backupStatus),
+            )
             SettingsRow(YunxiaIcons.Transfer, "传输记录", shortcuts.onTransfers)
             SettingsRow(YunxiaIcons.Share, "分享文件", shortcuts.onShare)
 

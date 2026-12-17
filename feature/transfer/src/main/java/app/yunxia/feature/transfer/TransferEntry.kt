@@ -32,6 +32,8 @@ import kotlinx.coroutines.launch
 fun TransfersScreen(
     onOpenLocation: (Location) -> Unit,
     onUpload: (() -> Unit)? = null,
+    /** Opens 设置 → 相册备份 from the summary card at the top of the list. */
+    onOpenBackup: () -> Unit = {},
 ) {
     val graph = LocalDataGraph.current
     val vm: TransfersViewModel = viewModel { TransfersViewModel(graph.transfers, graph.settings) }
@@ -40,6 +42,7 @@ fun TransfersScreen(
     val uriHandler = LocalUriHandler.current
     val copy = rememberCopier("link")
     val snackbar = remember { SnackbarHostState() }
+    val backupStatus by graph.backup.status.collectAsStateWithLifecycle()
     val account by graph.accounts.current.collectAsStateWithLifecycle()
     // A retained ViewModel can still contain the last account while the new Room flow starts.
     val owner = snapshot.groups.firstOrNull()?.first?.accountId
@@ -102,9 +105,19 @@ fun TransfersScreen(
         onViewSource = { task, key -> closeDetails(); onOpenLocation(Location(task.bucket, containingPrefix(key))) },
         onDetails = { selectedId = it.id },
         onShowError = { errorTaskId = it.id },
+        onOpenBackup = onOpenBackup,
+        onToggleBackup = { toggle ->
+            scope.launch {
+                when (toggle) {
+                    BackupToggle.Pause -> graph.backup.pause()
+                    BackupToggle.Resume -> graph.backup.resume()
+                }
+            }
+        },
     )
     TransfersContent(
         state = state, actions = actions, snackbarHostState = snackbar, now = System.currentTimeMillis(),
+        backup = backupCardOf(backupStatus),
     )
     val selected = state.groups.firstOrNull { it.id == selectedId }
     val errorTask = selected?.failed?.firstOrNull { it.id == errorTaskId }

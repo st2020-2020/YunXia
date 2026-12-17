@@ -41,4 +41,5 @@ include(
     ":feature:transfer",
     ":feature:settings",
     ":feature:security",
+    ":feature:backup",
 )

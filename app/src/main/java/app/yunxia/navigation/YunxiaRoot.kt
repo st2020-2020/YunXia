@@ -60,6 +60,7 @@ import app.yunxia.feature.browser.ShareLinkScreen
 import app.yunxia.feature.onboarding.AddAccountScreen
 import app.yunxia.feature.onboarding.WelcomeScreen
 import app.yunxia.feature.preview.PreviewScreen
+import app.yunxia.feature.backup.BackupScreen
 import app.yunxia.feature.security.SecurityCheckScreen
 import app.yunxia.feature.settings.AccountsScreen
 import app.yunxia.feature.settings.HistoryScreen
@@ -190,6 +191,13 @@ internal fun YunxiaRoot(
         }
     }
 
+    LaunchedEffect(requests.backup, accountId, backStack != null) {
+        if (requests.backup && (accountId == null || backStack != null)) {
+            if (accountId != null) nav.navigate(BackupRoute) { launchSingleTop = true }
+            requests.backup = false
+        }
+    }
+
     // A clipboard image is offered once, on the storage tab, without having read its content.
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -246,6 +254,7 @@ internal fun YunxiaRoot(
                             TransfersScreen(
                                 onOpenLocation = { nav.navigate(it.toRoute()) },
                                 onUpload = { startUpload() },
+                                onOpenBackup = { nav.navigate(BackupRoute) },
                             )
                         } else {
                             SettingsScreen(
@@ -262,6 +271,7 @@ internal fun YunxiaRoot(
                                     onShare = { preferred?.let { nav.navigate(it.toRoute().copy(pickingShare = true)) } ?: chooseSpace() },
                                     onSecurityCheck = { nav.navigate(SecurityCheckRoute) },
                                     onQuickUpload = { nav.navigate(QuickUploadRoute) },
+                                    onBackup = { nav.navigate(BackupRoute) },
                                 ),
                             )
                         }
@@ -361,6 +371,9 @@ internal fun YunxiaRoot(
                         }
                         composable<QuickUploadRoute> {
                             QuickUploadSettingsScreen(onBack = { nav.popBackStack() })
+                        }
+                        composable<BackupRoute> {
+                            BackupScreen(onBack = { nav.popBackStack() })
                         }
                         composable<AccountsRoute> {
                             AccountsScreen(
