@@ -26,6 +26,7 @@
 | `:feature:preview` | 图片、视频、音频、文本、PDF 与 XLSX 只读预览 |
 | `:feature:transfer` | 传输列表（进行中 / 已完成 / 失败） |
 | `:feature:settings` | 设置、账号管理 |
+| `:feature:security` | 存储安全体检 |
 | `:app` | `Application`、`MainActivity`、导航与底部栏、应用锁、外部分享入口、运行时权限、应用更新 |
 
 依赖规则：
@@ -107,6 +108,21 @@
 - `GitHub` 只读取 `st2020-2020/YunXia` 的公开 Releases 列表，按版本号筛选可用的包。Beta 客户端包含预发布版，正式版排除预发布。下载地址由校验过的标签和文件名构造，跳转需为 HTTPS 且命中 GitHub 分发域名。
 - 安装包先写入私有临时文件，对照发布摘要和可用的校验附件。包名、签名证书、版本名、递增的 versionCode 和最低系统版本均通过检查后，才移入 FileProvider 的更新目录。安装前再次校验，升级后清理旧缓存。
 - 两类唯一工作分别负责每天检查和非计费网络下的自动下载。自动安装需单独开启，在 Android 12 及以上交给 PackageInstaller。提交前再次检查后台状态、授权和所有账号的传输任务。系统要求用户操作时改为提醒，用户可在更新页发起系统安装。
+
+### 存储安全体检
+
+- `:core:oss` 的 `BucketSecurityOperations` 读写 Bucket 配置（ACL、防盗链、版本控制、加密、日志、生命周期、分片上传），一律走地域公网域名，因为传输加速域名不提供管理接口。
+  `StsClient` 用 RPC V1 签名调用 STS `GetCallerIdentity`，判断凭证属于主账号、RAM 用户还是 STS 角色。
+- `:core:data` 的 `SecurityProber` 对每个 Bucket 并发（最多 4 个）读取配置，每项读取结果都保留为“值或异常”；
+  `SecurityRules` 是纯函数，把读取结果转换成带中文说明的 `SecurityFinding`。任何读取失败都只会是「无法检查」，不会算作正常。
+- 一键修复先写入，再只复查受影响的那一项。生命周期规则通过在原 XML 末尾插入新规则来追加，已有规则逐字节保留；防盗链写回时保留黑名单等未编辑的字段。
+- 体检结果按账号保存为 `filesDir/yunxia/security/<accountId>.json`，不含密钥；删除账号时一并删除。
+
+### 快速上传
+
+- 设置中的 `QuickUploadSettings` 保存目标账号、位置和选项。`enqueueQuickUpload` 与普通上传共用入队逻辑（包括把临时授权的 `content://` 复制为持久文件），但使用目标账号，即使它不是当前账号。
+- 入口都在 `:app` 的 `quick` 包：分享目标 `QuickShareActivity`（无界面）、快捷设置开关 `ScreenshotTileService` 与确认窗 `ScreenshotUploadActivity`、照片快捷方式 `QuickPhotoActivity`，以及只检查类型描述、点按后才读取内容的剪贴板提示。
+- `QuickUploadAnnouncer` 在一批任务全部结束后一次性复制所有链接（每行一个）并发通知，引擎不再逐个复制。
 
 ### 签名与“SDK 不支持的部分”
 
