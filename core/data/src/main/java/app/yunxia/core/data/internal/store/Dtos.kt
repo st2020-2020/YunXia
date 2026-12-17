@@ -11,6 +11,7 @@ import app.yunxia.core.data.FilePage
 import app.yunxia.core.data.LinkFormat
 import app.yunxia.core.data.Location
 import app.yunxia.core.data.NamingRule
+import app.yunxia.core.data.QuickUploadSettings
 import app.yunxia.core.data.ShareExpiry
 import app.yunxia.core.data.SortField
 import app.yunxia.core.data.SortOrder
@@ -55,6 +56,29 @@ internal fun UploadOptions.toDto() = UploadOptionsDto(
     naming, conflict, storageClass, compressImages, copyLinkFormat != null, copyLinkFormat ?: LinkFormat.Markdown,
 )
 
+@Serializable
+internal data class QuickUploadDto(
+    val accountId: String? = null,
+    val location: LocationDto? = null,
+    val naming: NamingRule = NamingRule.Timestamp,
+    val copyLink: Boolean = true,
+    val linkFormat: LinkFormat = LinkFormat.Markdown,
+    val compressImages: Boolean = false,
+) {
+    fun toModel() = QuickUploadSettings(
+        // A half-configured target (account without location or vice versa) is treated as not configured.
+        accountId = accountId?.takeIf { location != null },
+        location = location?.toModel()?.takeIf { accountId != null },
+        naming = naming,
+        linkFormat = if (copyLink) linkFormat else null,
+        compressImages = compressImages,
+    )
+}
+
+internal fun QuickUploadSettings.toDto() = QuickUploadDto(
+    accountId, location?.toDto(), naming, linkFormat != null, linkFormat ?: LinkFormat.Markdown, compressImages,
+)
+
 private val D = AppSettings()
 
 @Serializable
@@ -75,6 +99,7 @@ internal data class SettingsDto(
     val sortField: SortField = D.sortOrder.field,
     val sortAscending: Boolean = D.sortOrder.ascending,
     val gridColumns: Int = D.gridColumns,
+    val quickUpload: QuickUploadDto = D.quickUpload.toDto(),
 ) {
     fun toModel() = AppSettings(
         biometricLock = biometricLock,
@@ -92,13 +117,14 @@ internal data class SettingsDto(
         uploadOptions = uploadOptions.toModel(),
         sortOrder = SortOrder(sortField, sortAscending),
         gridColumns = gridColumns,
+        quickUpload = quickUpload.toModel(),
     )
 }
 
 internal fun AppSettings.toDto() = SettingsDto(
     biometricLock, autoLockMinutes, bigDownloadWifiOnly, wifiOnlyThresholdMb, concurrentTransfers, showThumbnails,
     downloadConfirmMb, defaultShareExpiry, defaultLinkFormat, customDomain, themeMode, dynamicColor,
-    uploadOptions.toDto(), sortOrder.field, sortOrder.ascending, gridColumns,
+    uploadOptions.toDto(), sortOrder.field, sortOrder.ascending, gridColumns, quickUpload.toDto(),
 )
 
 @Serializable

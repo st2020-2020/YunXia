@@ -115,8 +115,10 @@ internal class TransferEngine(
             } catch (t: Throwable) {
                 // Background FGS start not allowed (Android 12+) or similar: keep going without it.
             }
+            val quickBatch = task.batchId?.takeIf { task.isQuickUpload() }
             var ctx = ErrorContext(task.bucketName, task.key)
             try {
+                if (quickBatch != null) repo.quickUploads.begin(id)
                 accounts.pool.acquire(task.accountId).use { lease ->
                     val gw = lease.gateway
                     when (TransferDirection.valueOf(task.direction)) {
@@ -147,7 +149,11 @@ internal class TransferEngine(
                     ListenableWorker.Result.success()
                 }
             } finally {
-                withContext(NonCancellable) { repo.notifier.remove(id) }
+                withContext(NonCancellable) {
+                    repo.notifier.remove(id)
+                    // The last finished task of a quick-upload batch copies all links and announces the result.
+                    if (quickBatch != null) runCatching { repo.quickUploads.settle(quickBatch, finishedTaskId = id) }
+                }
             }
         }
     }
@@ -170,6 +176,7 @@ internal class TransferEngine(
 
     private suspend fun <T> tracked(task: TransferEntity, sink: ProgressSink, block: suspend () -> T): T = coroutineScope {
         val operation = task.toTask().direction
+        val quick = task.isQuickUpload()
         val sampler = launch {
             var lastDone = sink.done
             var lastAt = System.nanoTime()
@@ -189,7 +196,7 @@ internal class TransferEngine(
                 if (done != lastWritten || bps > 0) {
                     lastWritten = done
                     dao.progress(task.id, done, sink.total, bps.toLong(), sink.partsDone, sink.partsTotal)
-                    repo.notifier.update(task.id, LiveProgress(task.accountId, currentName(task), operation, done, sink.total))
+                    repo.notifier.update(task.id, LiveProgress(task.accountId, currentName(task), operation, done, sink.total, quick))
                 }
             }
         }
@@ -285,8 +292,9 @@ internal class TransferEngine(
         }
 
         val format = options.copyLinkFormat
-        if (format != null && accounts.session.value?.accountId == task.accountId) {
-            runCatching { copyLink(task, gw, bucket, finalKey, finalName, format) }
+        // Quick uploads always produce a link, whichever account is current; the batch copies them together.
+        if (format != null && (payload.quick || accounts.session.value?.accountId == task.accountId)) {
+            runCatching { copyLink(task, gw, bucket, finalKey, finalName, format, toClipboard = !payload.quick) }
         }
     }
 
@@ -318,7 +326,10 @@ internal class TransferEngine(
         repo.cleanup(task.id)
     }
 
-    private suspend fun copyLink(task: TransferEntity, gw: OssGateway, bucket: BucketRef, key: String, name: String, format: app.yunxia.core.data.LinkFormat) {
+    private suspend fun copyLink(
+        task: TransferEntity, gw: OssGateway, bucket: BucketRef, key: String, name: String,
+        format: app.yunxia.core.data.LinkFormat, toClipboard: Boolean,
+    ) {
         val s = settings.settings.value
         val url = if (gw.effectiveObjectAcl(bucket, key).isPublic()) {
             gw.publicUrl(bucket, key, s.customDomain)
@@ -329,6 +340,7 @@ internal class TransferEngine(
         }
         val formatted = LinkFormatter.format(url, name, format)
         dao.setCopiedLink(task.id, formatted)
+        if (!toClipboard) return
         // Copy the links of the whole batch so a multi-file upload yields all links at once.
         val links = task.batchId?.let { b ->
             dao.batch(b).filter { it.accountId == task.accountId }.mapNotNull { e -> if (e.id == task.id) formatted else e.copiedLink.takeIf { e.status == TransferStatus.Completed.name } }

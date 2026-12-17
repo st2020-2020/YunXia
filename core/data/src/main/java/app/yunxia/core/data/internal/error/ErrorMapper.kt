@@ -176,6 +176,10 @@ internal object ErrorMapper {
         val action = e.deniedAction?.takeIf { it.isNotBlank() } ?: ctx.action ?: "oss:GetObject"
         val title = when {
             action.contains("ListBuckets") -> "没有列出 Bucket 的权限"
+            action.startsWith("oss:PutBucket") -> "没有修改 Bucket 设置的权限"
+            action.contains("ListMultipartUploads") -> "没有查看上传碎片的权限"
+            action.contains("AbortMultipartUpload") -> "没有清理上传碎片的权限"
+            action.startsWith("oss:GetBucket") && action !in BUCKET_INFO_READS -> "没有读取 Bucket 配置的权限"
             action.contains("Delete") -> "没有删除这些文件的权限"
             WRITE_HINTS.any { action.contains(it) } -> "没有写入这个目录的权限"
             action.contains("ListObjects") -> "没有查看这个目录的权限"
@@ -196,16 +200,28 @@ internal object ErrorMapper {
 
     private val WRITE_HINTS = listOf("Put", "Post", "Copy", "Multipart", "Append", "Upload", "Restore")
 
-    /** Bucket-level actions need the bucket resource itself; object actions get bucket/prefix*. */
-    private val BUCKET_LEVEL = setOf(
-        "oss:ListObjects", "oss:ListObjectVersions", "oss:GetBucketAcl", "oss:GetBucketStat", "oss:GetBucketInfo",
-        "oss:GetBucketLocation", "oss:ListMultipartUploads",
+    /** Bucket reads that the browser uses for everyday display (keep the generic "Bucket 信息" title). */
+    private val BUCKET_INFO_READS = setOf(
+        "oss:GetBucketAcl", "oss:GetBucketStat", "oss:GetBucketInfo", "oss:GetBucketLocation",
     )
+
+    /**
+     * Bucket-level actions need the bucket resource itself; object actions get bucket/prefix*.
+     * Every Get/PutBucket* configuration action (ACL, Referer, Lifecycle, Versioning, Encryption, Logging…)
+     * is bucket-level too.
+     */
+    private val BUCKET_LEVEL = setOf(
+        "oss:ListObjects", "oss:ListObjectVersions", "oss:ListMultipartUploads",
+    )
+
+    private fun isBucketLevel(action: String) =
+        action in BUCKET_LEVEL || action.startsWith("oss:GetBucket") || action.startsWith("oss:PutBucket")
 
     fun suggestedPolicy(action: String, bucket: String?, path: String?): String {
         val resource = when {
+            !action.startsWith("oss:") -> "*"
             action == "oss:ListBuckets" || bucket.isNullOrBlank() -> "acs:oss:*:*:*"
-            action in BUCKET_LEVEL -> "acs:oss:*:*:$bucket"
+            isBucketLevel(action) -> "acs:oss:*:*:$bucket"
             else -> "acs:oss:*:*:$bucket/${folderOf(path)}*"
         }
         return """

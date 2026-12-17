@@ -5,11 +5,14 @@ import androidx.room.Room
 import app.yunxia.core.data.DataGraph
 import app.yunxia.core.data.DataGraphProvider
 import app.yunxia.core.data.HistoryRepository
+import app.yunxia.core.data.QuickUploadSettings
 import app.yunxia.core.data.internal.account.AccountRepositoryImpl
 import app.yunxia.core.data.internal.account.SecretVault
 import app.yunxia.core.data.internal.bucket.BucketRepositoryImpl
 import app.yunxia.core.data.internal.objects.ObjectRepositoryImpl
 import app.yunxia.core.data.internal.objects.PageCache
+import app.yunxia.core.data.internal.security.SecurityReportStore
+import app.yunxia.core.data.internal.security.SecurityRepositoryImpl
 import app.yunxia.core.data.internal.settings.SettingsRepositoryImpl
 import app.yunxia.core.data.internal.store.PrefsStore
 import app.yunxia.core.data.internal.transfer.TransferEngine
@@ -38,6 +41,9 @@ internal class DefaultDataGraph private constructor(context: Context) : DataGrap
     override val transfers get() = transferRepository
     override val objects = ObjectRepositoryImpl(accounts, settings, pageCache) { transferRepository }
     override val appLock = AppLockImpl(settings, scope)
+    override val security = SecurityRepositoryImpl(
+        accounts, buckets, SecurityReportStore(File(app.filesDir, "yunxia/security")), scope,
+    )
     val transferEngine = TransferEngine(app, transferRepository, accounts, settings, pageCache)
 
     init {
@@ -46,7 +52,12 @@ internal class DefaultDataGraph private constructor(context: Context) : DataGrap
             pageCache.forget(id)
             scope.launch {
                 buckets.forget(id)
+                security.forget(id)
                 transferRepository.forgetAccount(id)
+                // Quick upload must never fall back to another account: the user picks a new target.
+                settings.update { s ->
+                    if (s.quickUpload.accountId == id) s.copy(quickUpload = QuickUploadSettings()) else s
+                }
             }
         }
     }

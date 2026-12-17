@@ -17,7 +17,9 @@ import androidx.work.workDataOf
 import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.FileItem
 import app.yunxia.core.data.HistoryRepository
+import app.yunxia.core.data.ConflictPolicy
 import app.yunxia.core.data.Location
+import app.yunxia.core.data.QuickUploadSettings
 import app.yunxia.core.data.TransferDirection
 import app.yunxia.core.data.TransferRepository
 import app.yunxia.core.data.TransferStatus
@@ -40,6 +42,7 @@ import app.yunxia.core.data.internal.store.toDto
 import app.yunxia.core.data.internal.transfer.db.TransferDao
 import app.yunxia.core.data.internal.transfer.db.TransferEntity
 import app.yunxia.core.oss.BucketRef
+import app.yunxia.core.oss.StorageClass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +65,20 @@ import java.io.File
 import java.util.UUID
 
 @Serializable
-internal data class UploadPayload(val targetPrefix: String, val baseName: String, val options: UploadOptionsDto)
+internal data class UploadPayload(
+    val targetPrefix: String,
+    val baseName: String,
+    val options: UploadOptionsDto,
+    /** Part of a quick-upload batch: links are copied once for the whole batch and announced in a notification. */
+    val quick: Boolean = false,
+)
+
+internal fun TransferEntity.uploadPayload(): UploadPayload? {
+    if (direction != TransferDirection.Upload.name) return null
+    return payloadJson?.let { runCatching { AppJson.decodeFromString(UploadPayload.serializer(), it) }.getOrNull() }
+}
+
+internal fun TransferEntity.isQuickUpload(): Boolean = uploadPayload()?.quick == true
 
 @Serializable
 internal data class DeletePayload(val keys: List<String>, val prefixes: List<String>)
@@ -103,6 +119,7 @@ internal class TransferRepositoryImpl(
     private val notification = lazy { TransferNotifier(context) { accounts.session.value?.accountId } }
     val notifier by notification
     val limiter = DynamicLimiter { settings.settings.value.concurrentTransfers }
+    val quickUploads = QuickUploadAnnouncer(context, dao)
 
     /** Completes once leftovers of a previous process were reconciled; workers wait for it. */
     val ready: Deferred<Unit> = scope.async(Dispatchers.IO) {
@@ -165,6 +182,47 @@ internal class TransferRepositoryImpl(
         if (items.isEmpty()) return emptyList()
         val accountId = requireAccount()
         checkUploadAccount(expectedAccountId, accountId)
+        val ids = insertUploads(items, accountId, target, options, quick = false) {
+            // A temporary share grant can take a while to persist. Recheck before publishing the batch.
+            checkUploadAccount(accountId, accounts.session.value?.accountId)
+        }
+        history.rememberUpload(accountId, target)
+        return ids
+    }
+
+    /**
+     * Quick upload goes to its configured account even when another account is current: the worker leases that
+     * account's gateway by the task's accountId. Its tasks appear in the transfer list once that account is
+     * current; progress and result notifications always show (see [TransferNotifier] and [QuickUploadAnnouncer]).
+     * It does not change the upload panel's remembered location.
+     */
+    override suspend fun enqueueQuickUpload(items: List<UploadItem>): List<String> {
+        if (items.isEmpty()) return emptyList()
+        val quick = settings.settings.value.quickUpload
+        val (accountId, target) = requireQuickTarget(quick)
+        val options = UploadOptions(
+            naming = quick.naming,
+            conflict = ConflictPolicy.AutoRename,
+            storageClass = StorageClass.Standard,
+            compressImages = quick.compressImages,
+            copyLinkFormat = quick.linkFormat,
+        )
+        return insertUploads(items, accountId, target, options, quick = true) {
+            // The account may have been removed while shared files were being copied.
+            requireQuickTarget(quick)
+        }
+    }
+
+    private fun requireQuickTarget(quick: QuickUploadSettings) = quickUploadTarget(quick) { accounts.record(it) != null }
+
+    /**
+     * Makes every source durable, then inserts one batch and schedules it. [verify] runs under the control lock
+     * right before the insert and may throw to abandon the batch (its private copies are removed again).
+     */
+    private suspend fun insertUploads(
+        items: List<UploadItem>, accountId: String, target: Location, options: UploadOptions, quick: Boolean,
+        verify: () -> Unit,
+    ): List<String> {
         val batchId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val ids = items.map { UUID.randomUUID().toString() }
@@ -195,22 +253,22 @@ internal class TransferRepositoryImpl(
                     status = TransferStatus.Queued.name,
                     errorJson = null,
                     copiedLink = null,
-                    payloadJson = AppJson.encodeToString(UploadPayload.serializer(), UploadPayload(target.prefix, name, options.toDto())),
+                    payloadJson = AppJson.encodeToString(
+                        UploadPayload.serializer(), UploadPayload(target.prefix, name, options.toDto(), quick),
+                    ),
                     wifiOnly = false,
                     // Keep the picked order: later items get later timestamps.
                     createdAtMillis = now + i,
                     finishedAtMillis = null,
                 )
             }
-            // A temporary share grant can take a while to persist. Recheck before publishing the batch.
             withContext(NonCancellable) {
                 control.withLock {
-                    checkUploadAccount(accountId, accounts.session.value?.accountId)
+                    verify()
                     dao.insertAll(entities)
                     committed = true
                     entities.forEach { schedule(it) }
                 }
-                history.rememberUpload(accountId, target)
             }
             return ids
         } finally {
@@ -347,8 +405,23 @@ internal class TransferRepositoryImpl(
 
     override suspend fun pause(id: String) = control.withLock {
         owned(id) ?: return@withLock
+        pauseLocked(id)
+    }
+
+    private suspend fun pauseLocked(id: String) {
         if (dao.transition(id, ACTIVE, TransferStatus.Paused.name) != 0) {
             workManager.cancelUniqueWork(workName(id))
+        }
+    }
+
+    /**
+     * The notification's 全部暂停 pauses everything the notification shows: the current account's tasks and
+     * quick uploads of any account. Paused quick uploads of another account resume from its transfer list.
+     */
+    suspend fun pauseAllShown() {
+        val accountId = accounts.session.value?.accountId
+        dao.withStatus(ACTIVE).filter { it.accountId == accountId || it.isQuickUpload() }.forEach {
+            control.withLock { pauseLocked(it.id) }
         }
     }
 
@@ -387,6 +460,8 @@ internal class TransferRepositoryImpl(
         } else {
             if (dao.finishIf(id, ACTIVE + TransferStatus.Paused.name, TransferStatus.Cancelled.name, null, System.currentTimeMillis()) == 0) return@withLock
             workManager.cancelUniqueWork(workName(id))
+            // Cancelling the last unfinished item completes a quick-upload batch.
+            if (e.isQuickUpload()) e.batchId?.let { quickUploads.settle(it) }
         }
         withContext(Dispatchers.IO) { cleanup(id) }
     }
@@ -468,6 +543,19 @@ internal class TransferRepositoryImpl(
         fun mimeOf(name: String): String? =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
     }
+}
+
+/** Account and folder of a usable quick-upload setting; throws [app.yunxia.core.data.AppException] otherwise. */
+internal fun quickUploadTarget(quick: QuickUploadSettings, accountExists: (String) -> Boolean): Pair<String, Location> {
+    val accountId = quick.accountId
+    val target = quick.location
+    if (accountId == null || target == null) {
+        throw appError(ErrorKind.NotFound, "还没有设置快速上传位置", "请先在「设置 → 快速上传」中选择账号和文件夹，然后再试一次。")
+    }
+    if (!accountExists(accountId)) {
+        throw appError(ErrorKind.NotFound, "快速上传的账号已删除", "请在「设置 → 快速上传」中重新选择账号和文件夹，然后再试一次。")
+    }
+    return accountId to target
 }
 
 internal fun checkUploadAccount(expected: String?, current: String?) {

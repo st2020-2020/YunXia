@@ -2,6 +2,7 @@ package app.yunxia.core.data
 
 import app.yunxia.core.oss.Acl
 import app.yunxia.core.oss.BucketRef
+import app.yunxia.core.oss.RefererConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -108,6 +109,14 @@ interface TransferRepository {
     ): List<String>
     suspend fun enqueueDownload(file: FileItem.File): String
 
+    /**
+     * Uploads to settings.quickUpload (its account, even when that is not the current account), using its
+     * naming / compression / link options and AutoRename on conflicts. When the batch finishes, the links of
+     * all uploaded files are copied together, one per line. Throws [AppException] when quick upload is not
+     * configured or its account no longer exists.
+     */
+    suspend fun enqueueQuickUpload(items: List<UploadItem>): List<String>
+
     /** True when downloading [bytes] now should ask the user first (size threshold or metered network). */
     fun shouldConfirmDownload(bytes: Long): Boolean
 
@@ -133,4 +142,26 @@ interface SettingsRepository {
 interface AppLock {
     val locked: StateFlow<Boolean>
     fun unlock()
+}
+
+/** Storage security checkup of the current account (0.5). */
+interface SecurityRepository {
+    /** Last report of the current account (persisted on device, no secrets); null when never checked. */
+    val report: StateFlow<SecurityReport?>
+    val running: StateFlow<Boolean>
+    /** 0..1 while [running]. */
+    val progress: StateFlow<Float>
+
+    /**
+     * Checks the current account and all of its buckets (only the manual buckets for such accounts).
+     * A check that cannot run becomes an Unknown finding; throws [AppException] only when nothing could be
+     * checked (e.g. offline, invalid credentials, bucket list unavailable).
+     */
+    suspend fun runCheck()
+
+    /**
+     * Applies [finding].fix (for [SecurityFix.EditReferer] pass the edited [referer]), re-checks that one
+     * finding, updates [report] and returns the fresh finding. Throws [AppException].
+     */
+    suspend fun applyFix(finding: SecurityFinding, referer: RefererConfig? = null): SecurityFinding
 }

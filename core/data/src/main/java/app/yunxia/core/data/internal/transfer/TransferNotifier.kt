@@ -57,6 +57,8 @@ internal class DynamicLimiter(private val limit: () -> Int) {
 /** Live progress of one running task, for the shared notification. */
 internal data class LiveProgress(
     val accountId: String, val name: String, val operation: TransferDirection, val done: Long, val total: Long,
+    /** Quick uploads show their progress even while another account is current. */
+    val alwaysVisible: Boolean = false,
 )
 
 /** The single ongoing "传输" notification shared by all running transfer workers. */
@@ -117,7 +119,7 @@ internal class TransferNotifier(private val context: Context, private val curren
 
     private fun build(): Notification {
         val accountId = currentAccount()
-        val items = live.values.filter { it.accountId == accountId }
+        val items = live.values.filter { it.accountId == accountId || it.alwaysVisible }
         val total = items.sumOf { it.total.coerceAtLeast(0) }
         val done = items.sumOf { it.done.coerceAtLeast(0) }
         val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
@@ -177,7 +179,7 @@ internal class TransferActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
-                DefaultDataGraph.get(context).transfers.pauseAll()
+                DefaultDataGraph.get(context).transferRepository.pauseAllShown()
             } finally {
                 pending.finish()
             }

@@ -4,6 +4,7 @@ import app.yunxia.core.oss.Acl
 import app.yunxia.core.oss.BucketRef
 import app.yunxia.core.oss.BucketStat
 import app.yunxia.core.oss.EndpointMode
+import app.yunxia.core.oss.RefererConfig
 import app.yunxia.core.oss.StorageClass
 
 // ---------- Accounts ----------
@@ -240,7 +241,20 @@ data class AppSettings(
     val uploadOptions: UploadOptions = UploadOptions(),
     val sortOrder: SortOrder = SortOrder(),
     val gridColumns: Int = 3,
+    val quickUpload: QuickUploadSettings = QuickUploadSettings(),
 )
+
+/** Default target and options for the "快传" share target, the screenshot tile and shortcuts. */
+data class QuickUploadSettings(
+    val accountId: String? = null,
+    val location: Location? = null,
+    val naming: NamingRule = NamingRule.Timestamp,
+    /** Null: don't copy links after upload. */
+    val linkFormat: LinkFormat? = LinkFormat.Markdown,
+    val compressImages: Boolean = false,
+) {
+    val configured: Boolean get() = accountId != null && location != null
+}
 
 // ---------- Errors ----------
 
@@ -260,3 +274,58 @@ data class UiError(
     /** For AccessDenied: a ready-to-copy RAM policy JSON granting the missing action. */
     val suggestedPolicy: String? = null,
 )
+
+// ---------- Security checkup (0.5) ----------
+
+/** Ordered from most to least severe; [Unknown] means the check could not run. */
+enum class RiskLevel { High, Medium, Low, Info, Unknown, Passed }
+
+enum class SecurityCheck { Identity, BucketAcl, Referer, IncompleteUploads, AbortUploadsRule, Versioning, Encryption, Logging }
+
+/** One-tap fixes. Every fix is applied only after the user confirms [SecurityFinding.fixConfirm]. */
+sealed interface SecurityFix {
+    /** PutBucketAcl private. */
+    data object MakePrivate : SecurityFix
+    /** Edit the hotlink whitelist; [current] pre-fills the editor and keeps fields the editor doesn't show. */
+    data class EditReferer(val current: RefererConfig) : SecurityFix
+    /** Abort every incomplete multipart upload now. */
+    data object AbortIncompleteUploads : SecurityFix
+    /** Append a lifecycle rule that aborts incomplete multipart uploads after 7 days. */
+    data object AddAbortUploadsRule : SecurityFix
+    data object EnableVersioning : SecurityFix
+    data object EnableEncryption : SecurityFix
+}
+
+/** All copy is Simplified Chinese, produced by the data layer (like [UiError]). */
+data class SecurityFinding(
+    val check: SecurityCheck,
+    /** Null for account-level checks ([SecurityCheck.Identity]). */
+    val bucket: BucketRef?,
+    val level: RiskLevel,
+    /** Short statement, e.g. 「任何人都能写入和删除文件」 or 「已设为私有」 when passed. */
+    val title: String,
+    /** What was found and what can go wrong. */
+    val detail: String,
+    /** How to fix it by hand; null when passed. */
+    val advice: String? = null,
+    val fix: SecurityFix? = null,
+    /** Body of the confirmation dialog shown before applying [fix]. */
+    val fixConfirm: String? = null,
+    /** Aliyun console page for manual fixes. */
+    val consoleUrl: String? = null,
+    /** Why the check could not run (level == Unknown), incl. a suggested RAM policy for AccessDenied. */
+    val error: UiError? = null,
+)
+
+data class BucketSecurity(val bucket: BucketRef, val findings: List<SecurityFinding>)
+
+data class SecurityReport(
+    val accountId: String,
+    val checkedAtMillis: Long,
+    val identity: SecurityFinding,
+    /** Findings sorted by [RiskLevel] (most severe first) within each bucket. */
+    val buckets: List<BucketSecurity>,
+) {
+    val findings: List<SecurityFinding> get() = listOf(identity) + buckets.flatMap { it.findings }
+    fun count(level: RiskLevel): Int = findings.count { it.level == level }
+}

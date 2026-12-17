@@ -33,6 +33,7 @@ import app.yunxia.core.data.UploadItem
 import app.yunxia.core.data.UploadOptions
 import app.yunxia.core.data.internal.bucket.isPublic
 import app.yunxia.core.data.withFileFavorite
+import app.yunxia.core.data.SecurityRepository
 import app.yunxia.core.oss.Acl
 import app.yunxia.core.oss.BucketRef
 import app.yunxia.core.oss.BucketStat
@@ -218,6 +219,7 @@ class FakeTransferRepository(tasks: List<TransferTask> = FakeData.transfers) : T
     override val tasks: Flow<List<TransferTask>> = state.asStateFlow()
     override suspend fun enqueueUploads(items: List<UploadItem>, target: Location, options: UploadOptions, expectedAccountId: String?) = items.map { it.uri }
     override suspend fun enqueueDownload(file: FileItem.File) = file.key
+    override suspend fun enqueueQuickUpload(items: List<UploadItem>) = items.map { it.uri }
     override fun shouldConfirmDownload(bytes: Long) = bytes >= 500L * 1024 * 1024
     private fun set(id: String, status: TransferStatus) = state.update { list -> list.map { if (it.id == id) it.copy(status = status) else it } }
     override suspend fun pause(id: String) = set(id, TransferStatus.Paused)
@@ -254,4 +256,5 @@ class FakeDataGraph(
     override val settings: SettingsRepository = FakeSettingsRepository(),
     override val appLock: AppLock = FakeAppLock(),
     override val history: HistoryRepository = HistoryRepository(),
+    override val security: SecurityRepository = FakeSecurityRepository(),
 ) : DataGraph

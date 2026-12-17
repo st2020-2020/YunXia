@@ -15,6 +15,7 @@ interface DataGraph {
     val history: HistoryRepository
     val settings: SettingsRepository
     val appLock: AppLock
+    val security: SecurityRepository
 }
 
 /** Implemented by the Application class so activities and workers can reach the graph. */

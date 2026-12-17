@@ -21,6 +21,8 @@ import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -66,7 +68,12 @@ private inline fun <reified T> File.save(value: T) {
         AppJson.encodeToStream(value, it)
         it.fd.sync()
     }
-    if (!temp.renameTo(this)) throw IOException("无法保存任务进度")
+    // renameTo cannot replace an existing file on every platform (e.g. a JVM on Windows); Files.move can.
+    try {
+        Files.move(temp.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (e: Exception) {
+        throw IOException("无法保存任务进度", e)
+    }
 }
 
 private fun unsafeCleanup(): Nothing = throw appError(
