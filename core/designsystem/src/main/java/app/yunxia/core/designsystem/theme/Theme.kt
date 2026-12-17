@@ -41,6 +41,13 @@ data class YunxiaColors(
     /** Six avatar colours (background); text on them is [avatarOn]. */
     val avatars: List<Color>,
     val avatarOn: Color,
+    /**
+     * Severity accents. The gallery theme is monochrome on purpose; these are the only status hues and
+     * are reserved for risk signals (security checkup), used on icons and short text, never as fills.
+     */
+    val riskHigh: Color,
+    val riskMedium: Color,
+    val riskOk: Color,
 )
 
 private val Paper = Color.White
@@ -49,7 +56,7 @@ private val Night = Color(0xFF101011)
 private val Graphite = Color(0xFF202022)
 private val Blue = Color(0xFF1165BC)
 
-private fun extended(ink: Color, surface: Color) = YunxiaColors(
+private fun extended(ink: Color, surface: Color, dark: Boolean) = YunxiaColors(
     mutedText = ink.copy(alpha = .55f), divider = ink.copy(alpha = .10f),
     warningContainer = surface, onWarningContainer = ink, warning = ink,
     successContainer = surface, onSuccessContainer = ink, success = ink,
@@ -60,10 +67,13 @@ private fun extended(ink: Color, surface: Color) = YunxiaColors(
     tileArchiveBg = surface, tileArchiveFg = ink,
     tileVideoBg = surface, tileVideoFg = ink,
     avatars = List(6) { surface }, avatarOn = ink,
+    riskHigh = if (dark) Color(0xFFFF8A80) else Color(0xFFC4352B),
+    riskMedium = if (dark) Color(0xFFFFB74D) else Color(0xFFA35F00),
+    riskOk = if (dark) Color(0xFF7BD39A) else Color(0xFF2E7D4F),
 )
 
-internal val LightExtended = extended(Color.Black, Mist)
-internal val DarkExtended = extended(Color.White, Graphite)
+internal val LightExtended = extended(Color.Black, Mist, dark = false)
+internal val DarkExtended = extended(Color.White, Graphite, dark = true)
 
 private fun gallery(dark: Boolean): ColorScheme {
     val canvas = if (dark) Night else Paper
