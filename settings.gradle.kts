@@ -40,4 +40,5 @@ include(
     ":feature:preview",
     ":feature:transfer",
     ":feature:settings",
+    ":feature:security",
 )

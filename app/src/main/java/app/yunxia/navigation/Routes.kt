@@ -21,5 +21,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class PreviewRoute(val bucket: String, val region: String, val key: String)
 @Serializable data class ShareLinkRoute(val bucket: String, val region: String, val key: String)
 @Serializable data object AccountsRoute
+@Serializable data object SecurityCheckRoute
+@Serializable data object QuickUploadRoute
 
 fun Location.toRoute() = BrowserRoute(bucket.name, bucket.region, prefix)

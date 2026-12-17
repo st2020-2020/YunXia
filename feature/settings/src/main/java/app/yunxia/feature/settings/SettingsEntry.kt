@@ -18,6 +18,12 @@ data class SettingsShortcuts(
     val onShare: () -> Unit = {},
     val updateHint: String? = null,
     val onAppUpdate: () -> Unit = {},
+    /** 安全 → 存储安全体检. The row reads its summary from graph.security. */
+    val onSecurityCheck: () -> Unit = {},
+    /** 传输 → 快速上传 (default target for 快传 / screenshot tile / shortcuts). */
+    val onQuickUpload: () -> Unit = {},
+    /** 相册备份 (0.6). */
+    val onBackup: () -> Unit = {},
 )
 
 /** Settings tab. */
@@ -27,7 +33,7 @@ fun SettingsScreen(
     shortcuts: SettingsShortcuts,
 ) {
     val graph = LocalDataGraph.current
-    val vm = viewModel { SettingsViewModel(graph.settings, graph.accounts) }
+    val vm = viewModel { SettingsViewModel(graph.settings, graph.accounts, graph.security) }
     val state by vm.state.collectAsStateWithLifecycle()
     val id = state.currentAccount?.id ?: return
     val history by remember(id) { graph.history.observe(id) }.collectAsStateWithLifecycle()

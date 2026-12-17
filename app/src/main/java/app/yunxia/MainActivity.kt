@@ -1,8 +1,6 @@
 package app.yunxia
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,8 +37,11 @@ import app.yunxia.core.data.dataGraph
 import app.yunxia.core.designsystem.AppChrome
 import app.yunxia.core.designsystem.LocalAppChrome
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.navigation.ExternalRequests
 import app.yunxia.navigation.UploadCoordinator
 import app.yunxia.navigation.YunxiaRoot
+import app.yunxia.quick.ClipboardImageOffer
+import app.yunxia.quick.sharedStreams
 import app.yunxia.ui.LockScreen
 import app.yunxia.update.SHOW_UPDATE
 
@@ -49,12 +50,20 @@ class MainActivity : FragmentActivity() {
 
     private val upload: UploadCoordinator by viewModels()
     private var openUpdate by mutableStateOf(false)
+    private val requests = ExternalRequests()
+    private val clipboard by lazy { ClipboardImageOffer(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) receiveShare(intent)
+        if (savedInstanceState == null) {
+            receiveShare(intent)
+            requests.accept(intent)
+        } else {
+            // A request still waiting behind the lock screen survives rotation and theme changes.
+            requests.restore(savedInstanceState)
+        }
         openUpdate = savedInstanceState?.getBoolean(SHOW_UPDATE) ?: (intent?.action == SHOW_UPDATE)
         val updates = (application as YunxiaApp).updates
 
@@ -87,7 +96,7 @@ class MainActivity : FragmentActivity() {
                                 LockScreen(onUnlock = ::showBiometricPrompt)
                             } else {
                                 content.SaveableStateProvider("unlocked") {
-                                    YunxiaRoot(upload, uploadOwner, updates, openUpdate) { openUpdate = false }
+                                    YunxiaRoot(upload, uploadOwner, updates, openUpdate, requests, clipboard) { openUpdate = false }
                                 }
                             }
                         }
@@ -99,6 +108,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(SHOW_UPDATE, openUpdate)
+        requests.save(outState)
         super.onSaveInstanceState(outState)
     }
 
@@ -106,6 +116,13 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         openUpdate = intent.action == SHOW_UPDATE
         receiveShare(intent)
+        requests.accept(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Only the type description is read here. The content is read after the user taps 「上传」.
+        if (hasFocus && dataGraph.accounts.current.value != null) clipboard.check()
     }
 
     private fun showBiometricPrompt() {
@@ -129,21 +146,8 @@ class MainActivity : FragmentActivity() {
     /** Files shared from other apps ("分享 → 云匣"). */
     private fun receiveShare(intent: Intent?) {
         if (intent == null) return
-        val uris = when (intent.action) {
-            Intent.ACTION_SEND -> listOfNotNull(intent.streamExtra())
-            Intent.ACTION_SEND_MULTIPLE -> intent.streamListExtra()
-            else -> return
-        }
+        val uris = intent.sharedStreams()
+        if (uris.isEmpty()) return
         upload.receive(this, uris, intent.type)
     }
-
-    @Suppress("DEPRECATION")
-    private fun Intent.streamExtra(): Uri? =
-        if (Build.VERSION.SDK_INT >= 33) getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        else getParcelableExtra(Intent.EXTRA_STREAM)
-
-    @Suppress("DEPRECATION")
-    private fun Intent.streamListExtra(): List<Uri> =
-        (if (Build.VERSION.SDK_INT >= 33) getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        else getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
 }

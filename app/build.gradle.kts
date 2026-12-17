@@ -35,8 +35,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 11
-        versionName = "0.4.6"
+        versionCode = 12
+        versionName = "0.5.0"
     }
 
     signingConfigs {
@@ -94,6 +94,7 @@ dependencies {
     implementation(project(":feature:preview"))
     implementation(project(":feature:transfer"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:security"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

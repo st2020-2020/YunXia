@@ -19,10 +19,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
@@ -51,14 +60,20 @@ import app.yunxia.feature.browser.ShareLinkScreen
 import app.yunxia.feature.onboarding.AddAccountScreen
 import app.yunxia.feature.onboarding.WelcomeScreen
 import app.yunxia.feature.preview.PreviewScreen
+import app.yunxia.feature.security.SecurityCheckScreen
 import app.yunxia.feature.settings.AccountsScreen
 import app.yunxia.feature.settings.HistoryScreen
 import app.yunxia.feature.settings.SettingsScreen
 import app.yunxia.feature.settings.SettingsShortcuts
 import app.yunxia.feature.transfer.TransfersScreen
+import app.yunxia.feature.upload.QuickUploadSettingsScreen
 import app.yunxia.feature.upload.UploadDestination
 import app.yunxia.feature.upload.UploadSheet
 import app.yunxia.feature.upload.defaultUploadDestination
+import app.yunxia.quick.ClipboardImageOffer
+import app.yunxia.quick.QuickOutcome
+import app.yunxia.quick.runQuickUpload
+import app.yunxia.quick.message
 import app.yunxia.update.AppUpdates
 import app.yunxia.update.UpdateScreen
 
@@ -68,6 +83,8 @@ internal fun YunxiaRoot(
     uploadOwner: ViewModelStoreOwner,
     updates: AppUpdates,
     openUpdate: Boolean,
+    requests: ExternalRequests,
+    clipboard: ClipboardImageOffer,
     updateOpened: () -> Unit,
 ) {
     val graph = LocalDataGraph.current
@@ -159,6 +176,55 @@ internal fun YunxiaRoot(
         }
     }
 
+    // Requests from the quick-upload entry points. They wait here while the lock screen is up.
+    LaunchedEffect(requests.quickUpload, accountId, backStack != null) {
+        if (requests.quickUpload && (accountId == null || backStack != null)) {
+            if (accountId != null) nav.navigate(QuickUploadRoute) { launchSingleTop = true }
+            requests.quickUpload = false
+        }
+    }
+    LaunchedEffect(requests.transfers, accountId, backStack != null) {
+        if (requests.transfers && (accountId == null || backStack != null)) {
+            if (accountId != null) nav.switchTab(Tab.Transfers)
+            requests.transfers = false
+        }
+    }
+
+    // A clipboard image is offered once, on the storage tab, without having read its content.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val onStorageTab by rememberUpdatedState(
+        selected == Tab.Storage && !openUpdate && upload.target == null && upload.picker == null,
+    )
+    fun uploadClipboardImage() {
+        scope.launch {
+            val item = clipboard.readImage()
+            if (item == null) {
+                Toast.makeText(context, "无法读取剪贴板里的图片，请重新复制后再试", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val outcome = if (graph.settings.settings.value.quickUpload.configured) runQuickUpload(context, graph, listOf(item)) else null
+            when {
+                outcome is QuickOutcome.Started || outcome is QuickOutcome.Failed ->
+                    Toast.makeText(context, outcome.message(), Toast.LENGTH_LONG).show()
+                // Not set up (or its account is gone): use the normal upload sheet instead.
+                accountId != null -> upload.begin(accountId, preferred, listOf(item))
+            }
+        }
+    }
+    val clipboardStamp = clipboard.pending
+    LaunchedEffect(clipboardStamp, accountId) {
+        val stamp = clipboardStamp ?: return@LaunchedEffect
+        if (accountId == null) return@LaunchedEffect
+        snapshotFlow { onStorageTab }.first { it }
+        clipboard.markShown(stamp)
+        val result = notices.showSnackbar(
+            "剪贴板里有一张图片", actionLabel = "上传", withDismissAction = true, duration = SnackbarDuration.Long,
+        )
+        clipboard.clear(stamp)
+        if (result == SnackbarResult.ActionPerformed) uploadClipboardImage()
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(notices) },
@@ -194,6 +260,8 @@ internal fun YunxiaRoot(
                                     onUpload = { startUpload() },
                                     onTransfers = { nav.switchTab(Tab.Transfers) },
                                     onShare = { preferred?.let { nav.navigate(it.toRoute().copy(pickingShare = true)) } ?: chooseSpace() },
+                                    onSecurityCheck = { nav.navigate(SecurityCheckRoute) },
+                                    onQuickUpload = { nav.navigate(QuickUploadRoute) },
                                 ),
                             )
                         }
@@ -287,6 +355,12 @@ internal fun YunxiaRoot(
                         }
                         composable<HistoryRoute> {
                             HistoryScreen(onBack = { nav.popBackStack() })
+                        }
+                        composable<SecurityCheckRoute> {
+                            SecurityCheckScreen(onBack = { nav.popBackStack() })
+                        }
+                        composable<QuickUploadRoute> {
+                            QuickUploadSettingsScreen(onBack = { nav.popBackStack() })
                         }
                         composable<AccountsRoute> {
                             AccountsScreen(

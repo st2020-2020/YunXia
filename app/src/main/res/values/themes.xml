@@ -10,6 +10,16 @@
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/Theme.Yunxia</item>
     </style>
+    <!-- Transparent host for the quick-upload activities: the dialog is drawn by Compose. -->
+    <style name="Theme.Yunxia.Quick" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+    </style>
     <color name="yx_surface">#FFFFFF</color>
     <color name="yx_surface_dark">#101011</color>
 </resources>

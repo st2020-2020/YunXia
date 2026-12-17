@@ -6,14 +6,17 @@ import androidx.biometric.BiometricManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -116,10 +119,26 @@ internal fun SettingsContent(
 
             SectionHeader("传输与分享")
             SettingsRow(YunxiaIcons.Upload, "上传文件", shortcuts.onUpload)
+            SettingsRow(
+                YunxiaIcons.Photo, "快速上传", shortcuts.onQuickUpload,
+                subtitle = quickUploadSubtitle(s.quickUpload),
+            )
             SettingsRow(YunxiaIcons.Transfer, "传输记录", shortcuts.onTransfers)
             SettingsRow(YunxiaIcons.Share, "分享文件", shortcuts.onShare)
 
             SectionHeader("隐私与安全")
+            Box {
+                SettingsRow(
+                    YunxiaIcons.Shield, "存储安全体检", shortcuts.onSecurityCheck,
+                    subtitle = securitySubtitle(state.securityReport),
+                )
+                if (hasHighRisk(state.securityReport)) {
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(start = 42.dp, top = 16.dp).size(8.dp)
+                            .background(MaterialTheme.colorScheme.error, CircleShape),
+                    )
+                }
+            }
             val bioUnavailable = biometricUnavailableReason != null
             SwitchRow(
                 icon = YunxiaIcons.Fingerprint,

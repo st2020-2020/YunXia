@@ -2,4 +2,12 @@
 <resources>
     <string name="app_name">云匣</string>
     <string name="share_target_label">上传到云匣</string>
+    <string name="quick_share_label">快传到云匣</string>
+    <string name="tile_screenshot_label">上传截图</string>
+    <string name="shortcut_screenshot_short">上传最新截图</string>
+    <string name="shortcut_screenshot_long">上传最新一张截图到云匣</string>
+    <string name="shortcut_photos_short">快速上传照片</string>
+    <string name="shortcut_photos_long">选择照片并直接上传到云匣</string>
+    <string name="shortcut_transfers_short">传输</string>
+    <string name="shortcut_transfers_long">查看上传和下载进度</string>
 </resources>

@@ -5,6 +5,10 @@
     <!-- GitHub distribution. Automatic self-install requires an explicit opt-in and Android approval. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- 0.5 quick upload: find the newest screenshot. Only requested on the quick-upload settings page or the tile dialog. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <application
         android:name=".YunxiaApp"
@@ -39,7 +43,61 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- 「快传到云匣」: no UI. Uploads to the default quick-upload target and never shows the app lock. -->
+        <activity
+            android:name=".quick.QuickShareActivity"
+            android:exported="true"
+            android:label="@string/quick_share_label"
+            android:icon="@mipmap/ic_launcher"
+            android:theme="@style/Theme.Yunxia.Quick"
+            android:taskAffinity="app.yunxia.quick"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale">
+            <intent-filter android:label="@string/quick_share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/quick_share_label">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Confirmation dialog of the 「上传截图」 tile and the 「上传最新截图」 shortcut. -->
+        <activity
+            android:name=".quick.ScreenshotUploadActivity"
+            android:exported="false"
+            android:label="@string/tile_screenshot_label"
+            android:theme="@style/Theme.Yunxia.Quick"
+            android:taskAffinity="app.yunxia.quick"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale" />
+
+        <!-- Shortcut 「快速上传照片」: system photo picker, then straight to the default target. -->
+        <activity
+            android:name=".quick.QuickPhotoActivity"
+            android:exported="false"
+            android:label="@string/shortcut_photos_short"
+            android:theme="@style/Theme.Yunxia.Quick"
+            android:taskAffinity="app.yunxia.quick"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale" />
+
+        <service
+            android:name=".quick.ScreenshotTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_screenshot"
+            android:label="@string/tile_screenshot_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
 
