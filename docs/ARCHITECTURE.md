@@ -27,6 +27,7 @@
 | `:feature:transfer` | 传输列表（进行中 / 已完成 / 失败） |
 | `:feature:settings` | 设置、账号管理 |
 | `:feature:security` | 存储安全体检 |
+| `:feature:backup` | 相册自动备份 |
 | `:app` | `Application`、`MainActivity`、导航与底部栏、应用锁、外部分享入口、运行时权限、应用更新 |
 
 依赖规则：
@@ -123,6 +124,15 @@
 - 设置中的 `QuickUploadSettings` 保存目标账号、位置和选项。`enqueueQuickUpload` 与普通上传共用入队逻辑（包括把临时授权的 `content://` 复制为持久文件），但使用目标账号，即使它不是当前账号。
 - 入口都在 `:app` 的 `quick` 包：分享目标 `QuickShareActivity`（无界面）、快捷设置开关 `ScreenshotTileService` 与确认窗 `ScreenshotUploadActivity`、照片快捷方式 `QuickPhotoActivity`，以及只检查类型描述、点按后才读取内容的剪贴板提示。
 - `QuickUploadAnnouncer` 在一批任务全部结束后一次性复制所有链接（每行一个）并发通知，引擎不再逐个复制。
+
+### 相册自动备份
+
+- 配置保存在独立的 DataStore（`backup`），每个媒体文件的备份状态保存在独立的 Room 数据库 `backup.db`，与传输数据库互不影响。
+  文件身份 = 媒体 ID + 修改时间 + 大小，编辑过的照片会作为新文件备份。
+- 触发：监听媒体库内容变化的一次性 Work（每次运行结束后重新注册）、每 6 小时的周期兜底，以及用户操作。它们都只把唯一的 `backup-run` 排队，
+  由它带上 Wi-Fi / 充电 / 电量约束，以前台数据同步服务逐个上传。
+- 上传前先 HEAD 目标名：同大小视为已备份，不同大小依次尝试 `名称 (2).ext`；上传始终禁止覆盖。有位置权限时通过 `setRequireOriginal` 读取原图以保留 EXIF 位置。
+- 可重试错误最多 5 次，之后记为失败；凭证、权限或 Bucket 问题会停止整个备份并显示原因。备份不会删除任何本地或云端文件。
 
 ### 签名与“SDK 不支持的部分”
 
