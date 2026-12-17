@@ -8,6 +8,7 @@ import app.yunxia.core.data.HistoryRepository
 import app.yunxia.core.data.QuickUploadSettings
 import app.yunxia.core.data.internal.account.AccountRepositoryImpl
 import app.yunxia.core.data.internal.account.SecretVault
+import app.yunxia.core.data.internal.backup.BackupRepositoryImpl
 import app.yunxia.core.data.internal.bucket.BucketRepositoryImpl
 import app.yunxia.core.data.internal.objects.ObjectRepositoryImpl
 import app.yunxia.core.data.internal.objects.PageCache
@@ -41,12 +42,17 @@ internal class DefaultDataGraph private constructor(context: Context) : DataGrap
     override val transfers get() = transferRepository
     override val objects = ObjectRepositoryImpl(accounts, settings, pageCache) { transferRepository }
     override val appLock = AppLockImpl(settings, scope)
+    /** Created on first use (UI, worker or receiver); it reads its own small preferences file. */
+    val backupRepository by lazy { BackupRepositoryImpl(app, accounts, scope) }
+    override val backup get() = backupRepository
     override val security = SecurityRepositoryImpl(
         accounts, buckets, SecurityReportStore(File(app.filesDir, "yunxia/security")), scope,
     )
     val transferEngine = TransferEngine(app, transferRepository, accounts, settings, pageCache)
 
     init {
+        // Re-registers backup triggers after updates and reboots without blocking app start.
+        scope.launch { backupRepository }
         accounts.onRemoved = { id ->
             history.forget(id)
             pageCache.forget(id)
@@ -54,6 +60,8 @@ internal class DefaultDataGraph private constructor(context: Context) : DataGrap
                 buckets.forget(id)
                 security.forget(id)
                 transferRepository.forgetAccount(id)
+                // Backup never falls back to another account either: it stops and asks for a new target.
+                backupRepository.onAccountRemoved(id)
                 // Quick upload must never fall back to another account: the user picks a new target.
                 settings.update { s ->
                     if (s.quickUpload.accountId == id) s.copy(quickUpload = QuickUploadSettings()) else s

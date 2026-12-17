@@ -5,6 +5,7 @@ import app.yunxia.core.data.AccountInput
 import app.yunxia.core.data.AccountRepository
 import app.yunxia.core.data.AppLock
 import app.yunxia.core.data.AppSettings
+import app.yunxia.core.data.BackupRepository
 import app.yunxia.core.data.BucketRepository
 import app.yunxia.core.data.BucketSummary
 import app.yunxia.core.data.ConnectionTestResult
@@ -257,4 +258,5 @@ class FakeDataGraph(
     override val appLock: AppLock = FakeAppLock(),
     override val history: HistoryRepository = HistoryRepository(),
     override val security: SecurityRepository = FakeSecurityRepository(),
+    override val backup: BackupRepository = FakeBackupRepository(),
 ) : DataGraph

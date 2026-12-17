@@ -165,3 +165,33 @@ interface SecurityRepository {
      */
     suspend fun applyFix(finding: SecurityFinding, referer: RefererConfig? = null): SecurityFinding
 }
+
+/** Automatic photo & video backup to OSS (0.6). Never deletes anything locally or in the cloud. */
+interface BackupRepository {
+    val config: StateFlow<BackupConfig>
+    val status: StateFlow<BackupStatus>
+    /** Items that failed permanently or are waiting for their next automatic retry. */
+    val failures: Flow<List<BackupFailure>>
+
+    /** Saves the config and (re)schedules or cancels background work. Turning it on starts a run. */
+    suspend fun updateConfig(transform: (BackupConfig) -> BackupConfig)
+
+    /** Albums on the device with counts; empty without media read permission. */
+    suspend fun albums(): List<MediaAlbum>
+
+    /** What [config] would upload right now (items not yet backed up). */
+    suspend fun estimate(config: BackupConfig): BackupEstimate
+
+    /** Starts a run now (still honouring Wi-Fi / charging constraints). */
+    fun backupNow()
+
+    /** Pauses until [resume]; persisted across restarts. */
+    suspend fun pause()
+    suspend fun resume()
+
+    /** Clears failures and schedules them again. */
+    suspend fun retryFailed()
+
+    /** Re-reads permission state, e.g. after the UI's permission request returns. */
+    fun refreshPermissions()
+}

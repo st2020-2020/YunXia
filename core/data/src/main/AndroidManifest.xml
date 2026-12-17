@@ -22,5 +22,10 @@
         <receiver
             android:name="app.yunxia.core.data.internal.transfer.TransferActionReceiver"
             android:exported="false" />
+
+        <!-- 暂停 action of the photo backup notification. -->
+        <receiver
+            android:name="app.yunxia.core.data.internal.backup.BackupActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>

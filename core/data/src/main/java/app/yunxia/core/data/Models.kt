@@ -329,3 +329,88 @@ data class SecurityReport(
     val findings: List<SecurityFinding> get() = listOf(identity) + buckets.flatMap { it.findings }
     fun count(level: RiskLevel): Int = findings.count { it.level == level }
 }
+
+// ---------- Photo backup (0.6) ----------
+
+enum class BackupLayout { YearMonth, Flat }
+
+/** Persisted backup preferences (device-wide, one backup per device). */
+data class BackupConfig(
+    val enabled: Boolean = false,
+    val accountId: String? = null,
+    /** Destination folder; the year/month subfolders are created under it. */
+    val location: Location? = null,
+    /** MediaStore BUCKET_ID values of the albums to back up. */
+    val albumIds: Set<String> = emptySet(),
+    val includeVideos: Boolean = true,
+    val layout: BackupLayout = BackupLayout.YearMonth,
+    val storageClass: StorageClass = StorageClass.Standard,
+    val wifiOnly: Boolean = true,
+    val chargingOnly: Boolean = false,
+    /** Media added before this moment are not backed up; null backs up existing media too. */
+    val onlyAfterMillis: Long? = null,
+) {
+    val configured: Boolean get() = accountId != null && location != null && albumIds.isNotEmpty()
+}
+
+data class MediaAlbum(
+    /** MediaStore BUCKET_ID. */
+    val id: String,
+    val name: String,
+    val imageCount: Int,
+    val videoCount: Int,
+    val totalBytes: Long,
+    /** DCIM/Camera (or the device's camera folder). */
+    val isCamera: Boolean,
+    /** content:// URI of the newest item, for a cover thumbnail. */
+    val coverUri: String?,
+)
+
+enum class BackupState {
+    /** Backup is turned off. */
+    Off,
+    /** Everything selected is backed up. */
+    Idle,
+    Scanning,
+    Running,
+    WaitingForWifi,
+    WaitingForCharging,
+    WaitingForNetwork,
+    /** Paused by the user. */
+    Paused,
+    /** Media read permission is missing; nothing can run. */
+    NeedsPermission,
+    /** Stopped by a problem the user must fix (credentials, target gone, no write permission); see [BackupStatus.error]. */
+    NeedsAttention,
+}
+
+data class BackupStatus(
+    val state: BackupState = BackupState.Off,
+    /** Items of the selected albums already in the cloud. */
+    val backedUpCount: Int = 0,
+    /** Items still to upload (not counting failures). */
+    val pendingCount: Int = 0,
+    val pendingBytes: Long = 0,
+    val failedCount: Int = 0,
+    /** Progress of the current run (0/0 when not running). */
+    val runDone: Int = 0,
+    val runTotal: Int = 0,
+    val currentName: String? = null,
+    val lastCompletedAtMillis: Long? = null,
+    /** Android 14+ "selected photos only" access: backup cannot see everything. */
+    val partialMediaAccess: Boolean = false,
+    /** Location (EXIF GPS) will be stripped because ACCESS_MEDIA_LOCATION is not granted. */
+    val locationRedacted: Boolean = false,
+    /** Why the backup stopped, for [BackupState.NeedsAttention]. */
+    val error: UiError? = null,
+)
+
+data class BackupFailure(
+    val mediaId: Long,
+    val displayName: String,
+    val error: UiError,
+    val attempts: Int,
+    val lastAttemptMillis: Long,
+)
+
+data class BackupEstimate(val count: Int, val bytes: Long)
