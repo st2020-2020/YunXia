@@ -12,7 +12,10 @@ import com.alibaba.sdk.android.oss.common.auth.OSSStsTokenCredentialProvider
 import com.alibaba.sdk.android.oss.internal.OSSAsyncTask
 import com.alibaba.sdk.android.oss.model.OSSRequest
 import com.alibaba.sdk.android.oss.model.OSSResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -35,6 +38,25 @@ internal class LiveCredentialProvider(
         return OSSFederationToken(c.accessKeyId, c.accessKeySecret, c.securityToken, Long.MAX_VALUE)
     }
 }
+
+/**
+ * Runs a resumable multipart upload, and once more from scratch when OSS no longer knows the multipart upload
+ * that is running or recorded in [checkpointDir] (NoSuchUpload): it was aborted meanwhile, e.g. by the security
+ * checkup's 「清理碎片」 or a lifecycle rule. The SDK already restarts a stale record it detects while resuming;
+ * this covers an upload aborted while its parts were being sent or completed, which would otherwise fail.
+ */
+internal suspend fun <T> restartIfUploadVanished(checkpointDir: File, attempt: suspend () -> T): T = try {
+    attempt()
+} catch (e: OssException) {
+    if (e.code != NO_SUCH_UPLOAD) throw e
+    withContext(Dispatchers.IO) {
+        checkpointDir.deleteRecursively()
+        checkpointDir.mkdirs()
+    }
+    attempt()
+}
+
+internal const val NO_SUCH_UPLOAD = "NoSuchUpload"
 
 /** Failure delivered by an SDK callback, before mapping. */
 internal class SdkFailure(val error: Exception) : Exception(error)

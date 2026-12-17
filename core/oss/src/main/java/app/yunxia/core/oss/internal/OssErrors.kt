@@ -27,6 +27,18 @@ internal object OssActions {
     const val GET_OBJECT = "oss:GetObject"
     const val PUT_OBJECT = "oss:PutObject"
     const val DELETE_OBJECT = "oss:DeleteObject"
+    const val PUT_BUCKET_ACL = "oss:PutBucketAcl"
+    const val GET_BUCKET_REFERER = "oss:GetBucketReferer"
+    const val PUT_BUCKET_REFERER = "oss:PutBucketReferer"
+    const val GET_BUCKET_VERSIONING = "oss:GetBucketVersioning"
+    const val PUT_BUCKET_VERSIONING = "oss:PutBucketVersioning"
+    const val GET_BUCKET_ENCRYPTION = "oss:GetBucketEncryption"
+    const val PUT_BUCKET_ENCRYPTION = "oss:PutBucketEncryption"
+    const val GET_BUCKET_LOGGING = "oss:GetBucketLogging"
+    const val GET_BUCKET_LIFECYCLE = "oss:GetBucketLifecycle"
+    const val PUT_BUCKET_LIFECYCLE = "oss:PutBucketLifecycle"
+    const val LIST_MULTIPART_UPLOADS = "oss:ListMultipartUploads"
+    const val ABORT_MULTIPART_UPLOAD = "oss:AbortMultipartUpload"
 }
 
 /** Maps OSS error codes, HTTP status and client-side failures to [OssException]. */

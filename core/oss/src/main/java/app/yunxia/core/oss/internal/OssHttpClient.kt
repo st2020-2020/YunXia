@@ -147,29 +147,35 @@ internal class OssHttpClient(
         return builder.build()
     }
 
-    private suspend fun send(req: OssHttpRequest): OssHttpResponse {
-        val call = okHttp.newCall(buildRequest(req))
-        return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) cont.resumeWithException(e)
-                }
+    private suspend fun send(req: OssHttpRequest): OssHttpResponse = okHttp.awaitBuffered(buildRequest(req))
+}
 
-                override fun onResponse(call: Call, response: Response) {
-                    val result = try {
-                        response.use { r ->
-                            val map = LinkedHashMap<String, String>()
-                            for (i in 0 until r.headers.size) map[r.headers.name(i)] = r.headers.value(i)
-                            OssHttpResponse(r.code, map, r.body.bytes())
-                        }
-                    } catch (e: IOException) {
-                        if (cont.isActive) cont.resumeWithException(e)
-                        return
+/**
+ * Executes [request] asynchronously and buffers the whole response. Cancelling the coroutine cancels
+ * the call. Network failures surface as [IOException].
+ */
+internal suspend fun OkHttpClient.awaitBuffered(request: Request): OssHttpResponse {
+    val call = newCall(request)
+    return suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = try {
+                    response.use { r ->
+                        val map = LinkedHashMap<String, String>()
+                        for (i in 0 until r.headers.size) map[r.headers.name(i)] = r.headers.value(i)
+                        OssHttpResponse(r.code, map, r.body.bytes())
                     }
-                    if (cont.isActive) cont.resume(result)
+                } catch (e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                    return
                 }
-            })
-        }
+                if (cont.isActive) cont.resume(result)
+            }
+        })
     }
 }

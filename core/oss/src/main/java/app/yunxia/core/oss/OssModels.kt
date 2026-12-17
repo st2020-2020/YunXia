@@ -114,3 +114,48 @@ data class DownloadResult(val totalBytes: Long, val eTag: String?)
 
 /** progress(done, total). Called from a background thread, at most ~10 times a second. */
 typealias ProgressListener = (done: Long, total: Long) -> Unit
+
+// ---------- Security configuration (0.5 security checkup) ----------
+
+/** Who the credentials belong to, from STS GetCallerIdentity (needs no permission). */
+enum class IdentityType { RootAccount, RamUser, AssumedRole, Unknown }
+
+data class CallerIdentity(
+    val type: IdentityType,
+    /** Aliyun account (UID) that owns the identity. */
+    val accountId: String,
+    /** e.g. "acs:ram::123456:user/alice"; null when not returned. */
+    val arn: String?,
+)
+
+/**
+ * Hotlink protection (GetBucketReferer / PutBucketReferer). Every field is round-tripped so that
+ * writing it back never drops settings the app does not edit (blacklist, truncation flags).
+ */
+data class RefererConfig(
+    val allowEmptyReferer: Boolean = true,
+    val allowTruncateQueryString: Boolean? = null,
+    val truncatePath: Boolean? = null,
+    val referers: List<String> = emptyList(),
+    val blacklist: List<String> = emptyList(),
+) {
+    /** True when any website may embed or hotlink objects. */
+    val isOpen: Boolean get() = referers.isEmpty()
+}
+
+enum class VersioningStatus { Off, Enabled, Suspended }
+
+data class LifecycleSummary(
+    val ruleCount: Int,
+    /** An enabled rule that aborts incomplete multipart uploads (AbortMultipartUpload) exists. */
+    val abortsIncompleteUploads: Boolean,
+)
+
+data class IncompleteUploads(
+    /** Number of incomplete multipart uploads found (capped at [scanLimit]). */
+    val count: Int,
+    /** True when more uploads exist than were scanned. */
+    val truncated: Boolean,
+    val oldestInitiatedMillis: Long?,
+    val scanLimit: Int,
+)

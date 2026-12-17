@@ -16,6 +16,31 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
+/**
+ * A request addressed to [bucket] through its region endpoint (or the accelerate endpoint in
+ * [EndpointMode.Accelerate]), signed for the bucket's region.
+ */
+internal fun bucketHttpRequest(
+    bucket: BucketRef,
+    mode: EndpointMode,
+    method: String,
+    key: String? = null,
+    query: List<Pair<String, String?>> = emptyList(),
+    headers: Map<String, String> = emptyMap(),
+    body: ByteArray? = null,
+    contentType: String? = null,
+) = OssHttpRequest(
+    method = method,
+    bucket = bucket.name,
+    key = key,
+    region = bucket.region,
+    host = OssEndpoints.bucketHost(bucket.name, bucket.region, mode),
+    query = query,
+    headers = headers,
+    body = body,
+    contentType = contentType,
+)
+
 /** Operations implemented on [OssHttpClient] because the SDK lacks them (or cannot set the headers we need). */
 internal class RestOperations(
     private val http: OssHttpClient,
@@ -30,17 +55,7 @@ internal class RestOperations(
         headers: Map<String, String> = emptyMap(),
         body: ByteArray? = null,
         contentType: String? = null,
-    ) = OssHttpRequest(
-        method = method,
-        bucket = bucket.name,
-        key = key,
-        region = bucket.region,
-        host = OssEndpoints.bucketHost(bucket.name, bucket.region, mode),
-        query = query,
-        headers = headers,
-        body = body,
-        contentType = contentType,
-    )
+    ) = bucketHttpRequest(bucket, mode, method, key, query, headers, body, contentType)
 
     /** GetBucketStat: GET /?stat. */
     suspend fun getBucketStat(bucket: BucketRef): BucketStat {

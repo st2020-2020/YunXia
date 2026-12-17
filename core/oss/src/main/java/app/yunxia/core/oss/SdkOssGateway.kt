@@ -1,6 +1,7 @@
 package app.yunxia.core.oss
 
 import android.content.Context
+import app.yunxia.core.oss.internal.BucketSecurityOperations
 import app.yunxia.core.oss.internal.ClockSkew
 import app.yunxia.core.oss.internal.LiveCredentialProvider
 import app.yunxia.core.oss.internal.OssActions
@@ -11,9 +12,11 @@ import app.yunxia.core.oss.internal.OssMappers
 import app.yunxia.core.oss.internal.OssPresigner
 import app.yunxia.core.oss.internal.RestOperations
 import app.yunxia.core.oss.internal.SdkFailure
+import app.yunxia.core.oss.internal.StsClient
 import app.yunxia.core.oss.internal.ThrottledProgress
 import app.yunxia.core.oss.internal.awaitSdk
 import app.yunxia.core.oss.internal.mapSdkFailure
+import app.yunxia.core.oss.internal.restartIfUploadVanished
 import app.yunxia.core.oss.internal.skewServerTime
 import app.yunxia.core.oss.internal.toSigning
 import com.alibaba.sdk.android.oss.ClientConfiguration
@@ -74,7 +77,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Production [OssGateway] on the official Aliyun OSS Android SDK (Signature V4, one SDK client per
  * region), plus a small V4-signed OkHttp client for what the SDK lacks: GetBucketStat,
- * GetBucketLocation, CopyObject with x-oss-forbid-overwrite, UploadPartCopy, and presigned URLs.
+ * GetBucketLocation, CopyObject with x-oss-forbid-overwrite, UploadPartCopy, presigned URLs and the
+ * bucket security sub-resources; and an RPC-signed STS client for GetCallerIdentity.
  */
 internal class SdkOssGateway(
     private val context: Context,
@@ -121,6 +125,16 @@ internal class SdkOssGateway(
     )
 
     private val rest = RestOperations(http, options.endpointMode, options.defaultRegion)
+
+    private val security = BucketSecurityOperations(http)
+
+    private val sts = StsClient(
+        okHttp = okHttp,
+        credentials = { credentials.current().toSigning() },
+        clock = clock,
+        maxRetries = options.maxRetries,
+        userAgent = "aliyun-sdk-android ${options.userAgentSuffix}",
+    )
 
     private val sdkCredentials = LiveCredentialProvider(credentials)
     private val clients = ConcurrentHashMap<String, OSSClient>()
@@ -426,19 +440,24 @@ internal class SdkOssGateway(
 
         io { request.checkpointDir.mkdirs() }
         val dir = request.checkpointDir.absolutePath
-        val resumable = when (val src = request.source) {
-            is UploadSource.LocalFile -> ResumableUploadRequest(bucket.name, request.key, src.file.absolutePath, metadata, dir)
-            is UploadSource.ContentUri -> ResumableUploadRequest(bucket.name, request.key, src.uri, metadata, dir)
+        var partProgress = progress
+        val res = restartIfUploadVanished(request.checkpointDir) {
+            // A restart counts from zero again, which one throttle would drop as going backwards.
+            val attemptProgress = ThrottledProgress(onProgress).also { partProgress = it }
+            val resumable = when (val src = request.source) {
+                is UploadSource.LocalFile -> ResumableUploadRequest(bucket.name, request.key, src.file.absolutePath, metadata, dir)
+                is UploadSource.ContentUri -> ResumableUploadRequest(bucket.name, request.key, src.uri, metadata, dir)
+            }
+            // Same size + same request => same part size => the SDK finds the same checkpoint record.
+            resumable.partSize = OssMappers.partSize(size, request.partSizeBytes)
+            resumable.setDeleteUploadOnCancelling(false)
+            resumable.setCRC64(OSSRequest.CRC64Config.YES)
+            resumable.setProgressCallback(OSSProgressCallback<ResumableUploadRequest> { _, current, total -> attemptProgress.report(current, total) })
+            sdk<ResumableUploadRequest, ResumableUploadResult>(OssActions.PUT_OBJECT) { cb ->
+                client.asyncResumableUpload(resumable, cb)
+            }
         }
-        // Same size + same request => same part size => the SDK finds the same checkpoint record.
-        resumable.partSize = OssMappers.partSize(size, request.partSizeBytes)
-        resumable.setDeleteUploadOnCancelling(false)
-        resumable.setCRC64(OSSRequest.CRC64Config.YES)
-        resumable.setProgressCallback(OSSProgressCallback<ResumableUploadRequest> { _, current, total -> progress.report(current, total) })
-        val res = sdk<ResumableUploadRequest, ResumableUploadResult>(OssActions.PUT_OBJECT) { cb ->
-            client.asyncResumableUpload(resumable, cb)
-        }
-        progress.finish(size, size)
+        partProgress.finish(size, size)
         return UploadResult(request.key, res.eTag?.trim('"'), OssMappers.crc64(res.responseHeader))
     }
 
@@ -574,6 +593,42 @@ internal class SdkOssGateway(
 
     override fun publicUrl(bucket: BucketRef, key: String, customDomain: String?): String =
         OssPresigner.publicUrl(bucket, key, customDomain, options.endpointMode)
+
+    // ---------------------------------------------------------------- security configuration
+
+    override suspend fun getCallerIdentity(): CallerIdentity = io { sts.getCallerIdentity() }
+
+    override suspend fun putBucketAcl(bucket: BucketRef, acl: Acl) {
+        BucketSecurityOperations.aclHeader(acl) // fail fast on Default / Unknown, before any I/O
+        io { security.putBucketAcl(bucket, acl) }
+    }
+
+    override suspend fun getBucketReferer(bucket: BucketRef): RefererConfig = io { security.getReferer(bucket) }
+
+    override suspend fun putBucketReferer(bucket: BucketRef, config: RefererConfig) =
+        io { security.putReferer(bucket, config) }
+
+    override suspend fun getBucketVersioning(bucket: BucketRef): VersioningStatus = io { security.getVersioning(bucket) }
+
+    override suspend fun enableBucketVersioning(bucket: BucketRef) = io { security.enableVersioning(bucket) }
+
+    override suspend fun getBucketEncryption(bucket: BucketRef): String? = io { security.getEncryption(bucket) }
+
+    override suspend fun enableBucketEncryption(bucket: BucketRef) = io { security.enableEncryption(bucket) }
+
+    override suspend fun isBucketLoggingEnabled(bucket: BucketRef): Boolean = io { security.isLoggingEnabled(bucket) }
+
+    override suspend fun getBucketLifecycle(bucket: BucketRef): LifecycleSummary = io { security.getLifecycle(bucket) }
+
+    override suspend fun addAbortIncompleteUploadsRule(bucket: BucketRef, days: Int) {
+        require(days >= 1) { "days must be at least 1, was $days" }
+        io { security.addAbortIncompleteUploadsRule(bucket, days) }
+    }
+
+    override suspend fun countIncompleteUploads(bucket: BucketRef, scanLimit: Int): IncompleteUploads =
+        io { security.countIncompleteUploads(bucket, scanLimit) }
+
+    override suspend fun abortIncompleteUploads(bucket: BucketRef): Int = io { security.abortIncompleteUploads(bucket) }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

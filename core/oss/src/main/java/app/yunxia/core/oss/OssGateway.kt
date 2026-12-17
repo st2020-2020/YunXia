@@ -78,6 +78,54 @@ interface OssGateway {
     /** Unsigned URL, valid only for public-read buckets. */
     fun publicUrl(bucket: BucketRef, key: String, customDomain: String? = null): String
 
+
+    // ---------- Security configuration (0.5) ----------
+    // Getters throw OssException(kind = AccessDenied) when the RAM user lacks the read permission;
+    // callers present that as "cannot check", never as "passed".
+
+    /** STS GetCallerIdentity on sts.aliyuncs.com (RPC signature). Works for any valid credentials. */
+    suspend fun getCallerIdentity(): CallerIdentity
+
+    /** oss:PutBucketAcl. Only Private / PublicRead / PublicReadWrite are valid. */
+    suspend fun putBucketAcl(bucket: BucketRef, acl: Acl)
+
+    /** oss:GetBucketReferer. A bucket that never configured it returns the default open config. */
+    suspend fun getBucketReferer(bucket: BucketRef): RefererConfig
+
+    /** oss:PutBucketReferer. Writes [config] as a whole. */
+    suspend fun putBucketReferer(bucket: BucketRef, config: RefererConfig)
+
+    /** oss:GetBucketVersioning. */
+    suspend fun getBucketVersioning(bucket: BucketRef): VersioningStatus
+
+    /** oss:PutBucketVersioning with Status=Enabled. */
+    suspend fun enableBucketVersioning(bucket: BucketRef)
+
+    /** oss:GetBucketEncryption. Null when no server-side encryption rule exists. */
+    suspend fun getBucketEncryption(bucket: BucketRef): String?
+
+    /** oss:PutBucketEncryption with SSEAlgorithm=AES256 (OSS-managed keys). */
+    suspend fun enableBucketEncryption(bucket: BucketRef)
+
+    /** oss:GetBucketLogging. True when access logging is enabled. */
+    suspend fun isBucketLoggingEnabled(bucket: BucketRef): Boolean
+
+    /** oss:GetBucketLifecycle. No configuration yields ruleCount 0. */
+    suspend fun getBucketLifecycle(bucket: BucketRef): LifecycleSummary
+
+    /**
+     * Adds an enabled, whole-bucket rule that aborts incomplete multipart uploads after [days] days.
+     * Reads the existing configuration and appends to it verbatim (needs oss:GetBucketLifecycle and
+     * oss:PutBucketLifecycle); existing rules are never changed or dropped. No-op when such a rule exists.
+     */
+    suspend fun addAbortIncompleteUploadsRule(bucket: BucketRef, days: Int = 7)
+
+    /** oss:ListMultipartUploads over the whole bucket, scanning at most [scanLimit] uploads. */
+    suspend fun countIncompleteUploads(bucket: BucketRef, scanLimit: Int = 1000): IncompleteUploads
+
+    /** Aborts every incomplete multipart upload (oss:ListMultipartUploads + oss:AbortMultipartUpload). Returns how many. */
+    suspend fun abortIncompleteUploads(bucket: BucketRef): Int
+
     fun close()
 }
 
