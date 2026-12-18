@@ -5,6 +5,7 @@ import app.yunxia.core.data.Location
 import app.yunxia.core.data.TransferDirection
 import app.yunxia.core.data.TransferStatus
 import app.yunxia.core.data.TransferTask
+import app.yunxia.core.data.UiError
 import app.yunxia.core.designsystem.format.formatBytes
 import app.yunxia.core.designsystem.format.formatEta
 import app.yunxia.core.designsystem.format.formatShortDate
@@ -137,6 +138,8 @@ internal enum class TransferSection(val label: String) {
 internal data class TransferGroup(val id: String, val tasks: List<TransferTask>) {
     val first = tasks.first()
     val batch = tasks.size > 1
+    /** Vault transfer (0.7): encrypted on upload, decrypted on download. No share links. */
+    val encrypted = tasks.any { it.encrypted }
     val direction = first.direction
     val operation = direction.label
     val title = if (batch) "${tasks.size} 个文件" else first.displayName
@@ -205,3 +208,20 @@ internal fun groupTransfers(tasks: List<TransferTask>): List<TransferGroup> = ta
     }
     .map { (id, group) -> TransferGroup(id, group.sortedBy { it.createdAtMillis }) }
     .sortedByDescending { it.tasks.last().createdAtMillis }
+
+/** Extra line under a vault-related failure, or null for ordinary errors. */
+internal fun vaultErrorHint(kind: ErrorKind): String? = when (kind) {
+    ErrorKind.VaultLocked -> "解锁保险箱后重试"
+    ErrorKind.Tampered -> "内容校验没有通过，已停止解密，不会保存被篡改的内容。如果这个 Bucket 开启了版本控制，可以到历史版本中恢复较早的版本。"
+    ErrorKind.WrongPassword -> "保险箱密码不正确，请解锁时重新输入。"
+    else -> null
+}
+
+internal fun vaultErrorTitle(error: UiError): String = when (error.kind) {
+    ErrorKind.VaultLocked -> "保险箱已锁定"
+    ErrorKind.Tampered -> "文件已损坏或被篡改"
+    else -> error.title
+}
+
+/** 复制链接 only makes sense for completed, unencrypted uploads. */
+internal fun linkableFiles(tasks: List<TransferTask>): List<TransferTask> = tasks.filterNot { it.encrypted }

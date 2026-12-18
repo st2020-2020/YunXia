@@ -42,6 +42,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
+import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.designsystem.component.FileTileKind
 import app.yunxia.core.designsystem.component.FileTypeTile
 import app.yunxia.core.designsystem.icon.YunxiaIcons
@@ -56,6 +57,8 @@ internal data class MediaUi(
     val durationMs: Long = 0,
     val videoAspect: Float? = null,
     val failed: Boolean = false,
+    /** Vault reason behind [failed] (tampered / locked), when the stream said so. */
+    val failureKind: ErrorKind? = null,
     val onPlayPause: () -> Unit = {},
     val onSeek: (Long) -> Unit = {},
     val onRetry: () -> Unit = {},
@@ -79,6 +82,7 @@ internal fun rememberMediaUi(url: String, onReady: () -> Unit): MediaUi {
     var position by remember(player) { mutableLongStateOf(0L) }
     var aspect by remember(player) { mutableStateOf<Float?>(null) }
     var failed by remember(player) { mutableStateOf(false) }
+    var failureKind by remember(player) { mutableStateOf<ErrorKind?>(null) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -96,7 +100,10 @@ internal fun rememberMediaUi(url: String, onReady: () -> Unit): MediaUi {
                     videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
                 } else null
             }
-            override fun onPlayerError(error: PlaybackException) { failed = true }
+            override fun onPlayerError(error: PlaybackException) {
+                failed = true
+                failureKind = vaultErrorKindOf(error)
+            }
         }
         player.addListener(listener)
         onDispose {
@@ -115,7 +122,7 @@ internal fun rememberMediaUi(url: String, onReady: () -> Unit): MediaUi {
 
     return MediaUi(
         player = player, isPlaying = isPlaying, buffering = buffering, positionMs = position,
-        durationMs = duration, videoAspect = aspect, failed = failed,
+        durationMs = duration, videoAspect = aspect, failed = failed, failureKind = failureKind,
         onPlayPause = {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
             if (player.isPlaying) player.pause() else player.play()
@@ -142,7 +149,7 @@ internal fun VideoPane(media: MediaUi, onTap: () -> Unit, modifier: Modifier = M
                 ),
             )
         }
-        if (media.failed) PlaybackFailed(media.onRetry)
+        if (media.failed) PlaybackFailed(media.onRetry, media.failureKind)
         else if (media.buffering) {
             CircularProgressIndicator(Modifier.size(36.dp), color = PreviewColors.OnBackground, strokeWidth = 2.dp)
         }
@@ -158,7 +165,7 @@ internal fun AudioPane(name: String, media: MediaUi, modifier: Modifier = Modifi
     ) {
         FileTypeTile(FileTileKind.Audio, size = 168.dp, cornerRadius = 36.dp)
         Text(name, color = PreviewColors.OnBackground, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-        if (media.failed) PlaybackFailed(media.onRetry)
+        if (media.failed) PlaybackFailed(media.onRetry, media.failureKind)
         else if (media.buffering) {
             CircularProgressIndicator(Modifier.size(28.dp), color = PreviewColors.OnBackground, strokeWidth = 2.dp)
         }
@@ -166,11 +173,18 @@ internal fun AudioPane(name: String, media: MediaUi, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun PlaybackFailed(onRetry: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("无法播放这个文件", color = PreviewColors.OnBackground, style = MaterialTheme.typography.bodyLarge)
-        Text("网络不稳定或链接已过期。", color = PreviewColors.Muted, style = MaterialTheme.typography.bodyMedium)
-        androidx.compose.material3.OutlinedButton(onClick = onRetry) { Text("重试") }
+private fun PlaybackFailed(onRetry: () -> Unit, kind: ErrorKind? = null) {
+    val vault = vaultFailureText(kind)
+    Column(
+        Modifier.padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(vault?.title ?: "无法播放这个文件", color = PreviewColors.OnBackground, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            vault?.message ?: "网络不稳定或链接已过期。", color = PreviewColors.Muted, style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        if (vault == null) androidx.compose.material3.OutlinedButton(onClick = onRetry) { Text("重试") }
     }
 }
 

@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -104,6 +105,8 @@ fun QuickUploadSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val vm = viewModel { QuickUploadViewModel(graph.settings, graph.accounts) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val vaults by graph.vaults.vaults.collectAsStateWithLifecycle()
+    val active by graph.accounts.current.collectAsStateWithLifecycle()
     var picking by rememberSaveable { mutableStateOf(false) }
     var access by remember { mutableStateOf(context.photoAccess()) }
     var asked by rememberSaveable { mutableStateOf(false) }
@@ -120,6 +123,7 @@ fun QuickUploadSettingsScreen(onBack: () -> Unit) {
     QuickUploadSettingsContent(
         state = state,
         photos = photos,
+        vaultWarning = locationInVault(vaults, active?.id, state.settings.accountId, state.settings.location),
         onBack = onBack,
         onPickTarget = { picking = true },
         onNaming = vm::setNaming,
@@ -134,6 +138,7 @@ fun QuickUploadSettingsScreen(onBack: () -> Unit) {
             accounts = state.accounts,
             initialAccountId = state.settings.accountId,
             initialLocation = state.settings.location,
+            vaults = vaults, activeAccountId = active?.id,
             onPick = { id, location ->
                 vm.setTarget(id, location)
                 picking = false
@@ -160,6 +165,7 @@ internal fun QuickUploadSettingsContent(
     onLinkFormat: (LinkFormat?) -> Unit,
     onCompress: (Boolean) -> Unit,
     onPhotoAction: () -> Unit,
+    vaultWarning: Boolean = false,
 ) {
     val s = state.settings
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).systemBarsPadding()) {
@@ -185,6 +191,10 @@ internal fun QuickUploadSettingsContent(
                 )
             }
 
+            if (vaultWarning) InfoBanner(
+                YunxiaIcons.Warning, QUICK_UPLOAD_VAULT_WARNING,
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
             SectionHeader("上传位置")
             SettingsRow(
                 YunxiaIcons.Folder, "默认位置", onPickTarget,
@@ -262,6 +272,8 @@ internal fun TargetPickerDialog(
     initialLocation: Location?,
     onPick: (accountId: String, Location) -> Unit,
     onDismiss: () -> Unit,
+    vaults: List<app.yunxia.core.data.Vault> = emptyList(),
+    activeAccountId: String? = null,
 ) {
     val graph = LocalDataGraph.current
     val vm: TargetPickerViewModel = viewModel(viewModelStoreOwner = rememberViewModelStoreOwner()) {
@@ -272,6 +284,7 @@ internal fun TargetPickerDialog(
         state, vm::chooseAccount, vm::open, vm::up, vm::retry, vm::loadMore,
         onPick = { location -> state.accountId?.let { onPick(it, location) } },
         onDismiss = onDismiss,
+        inVault = locationInVault(vaults, activeAccountId, state.accountId, state.location),
     )
 }
 
@@ -286,6 +299,7 @@ internal fun TargetPickerContent(
     onLoadMore: () -> Unit = {},
     onPick: (Location) -> Unit = {},
     onDismiss: () -> Unit = {},
+    inVault: Boolean = false,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -322,8 +336,12 @@ internal fun TargetPickerContent(
                                 location.ossPath, style = YunxiaTheme.mono, color = YunxiaTheme.colors.mutedText,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                            if (inVault) Text(
+                                QUICK_UPLOAD_VAULT_REASON, color = YunxiaTheme.colors.mutedText,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                             Button(
-                                onClick = { onPick(location) }, enabled = state.error == null,
+                                onClick = { onPick(location) }, enabled = state.error == null && !inVault,
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("选择此文件夹") }
                         }
@@ -380,11 +398,30 @@ private fun TargetPickerList(
             modifier = Modifier.verticalScroll(rememberScrollState()),
         )
         else -> Column(Modifier.verticalScroll(rememberScrollState())) {
-            state.folders.forEach { SettingsRow(YunxiaIcons.Folder, it.name, { onOpen(it.location) }) }
+            state.folders.forEach {
+                if (it.encrypted) LockedFolderRow(it.name, QUICK_UPLOAD_VAULT_REASON)
+                else SettingsRow(YunxiaIcons.Folder, it.name, { onOpen(it.location) })
+            }
             if (state.hasMore) TextButton(
                 onClick = onLoadMore, enabled = !state.loadingMore,
                 modifier = Modifier.padding(horizontal = 16.dp),
             ) { Text(if (state.loadingMore) "正在加载…" else "加载更多") }
+        }
+    }
+}
+
+/** A folder that cannot be chosen: dimmed, with the reason underneath. */
+@Composable
+private fun LockedFolderRow(name: String, reason: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 24.dp, vertical = 8.dp).alpha(.6f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(YunxiaIcons.Lock, null, tint = MaterialTheme.colorScheme.onSurface)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText)
         }
     }
 }

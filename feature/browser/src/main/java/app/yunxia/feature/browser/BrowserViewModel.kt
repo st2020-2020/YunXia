@@ -19,6 +19,8 @@ import app.yunxia.core.data.TransferRepository
 import app.yunxia.core.data.TransferStatus
 import app.yunxia.core.data.TransferTask
 import app.yunxia.core.data.UiError
+import app.yunxia.core.data.Vault
+import app.yunxia.core.data.VaultRepository
 import app.yunxia.core.data.VisitHistory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -28,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -92,6 +96,14 @@ data class BrowserUiState(
     val favoriteLocations: Set<Location> = emptySet(),
     val favoriteFiles: Set<String> = emptySet(),
     val busy: Boolean = false,
+    /** The vault containing [location] (null outside vaults and while searching), with its live lock state. */
+    val vault: Vault? = null,
+    /** Non-null while [location] is inside a locked vault: show the unlock panel instead of the list. */
+    val lockedVault: Vault? = null,
+    /** Objects in an unlocked vault whose names could not be decrypted. */
+    val undecryptableCount: Int = 0,
+    /** Roots of known vaults, to tell a vault root from a folder inside one. */
+    val vaultRoots: Set<Location> = emptySet(),
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
 }
@@ -108,6 +120,7 @@ class BrowserViewModel(
     initialFilter: TypeFilter = TypeFilter.All,
     initialViewMode: ViewMode = lastViewMode,
     initialPrefix: String = location.prefix,
+    private val vaults: VaultRepository? = null,
 ) : ViewModel() {
 
     private data class Core(
@@ -132,6 +145,8 @@ class BrowserViewModel(
         val detail: DetailState? = null,
         val dialog: BrowserDialog? = null,
         val busy: Boolean = false,
+        val lockedVault: Vault? = null,
+        val undecryptableCount: Int = 0,
     )
 
     private val core = MutableStateFlow(
@@ -154,10 +169,15 @@ class BrowserViewModel(
     private var searchJob: Job? = null
     private var allJob: Job? = null
 
+    private val vaultList: StateFlow<List<Vault>> = vaults?.vaults ?: MutableStateFlow(emptyList())
+
     val uiState: StateFlow<BrowserUiState> = combine(
-        core, settings.settings, uploadTasks, buckets.favorites,
-    ) { c, s, uploads, favorites ->
-        val source = if (c.searchActive) c.searchRaw else c.raw
+        core, settings.settings, uploadTasks, buckets.favorites, vaultList,
+    ) { c, s, uploads, favorites, vaultsNow ->
+        val vault = if (searchMode) null else vaultContaining(vaultsNow, location)
+        // The live lock state wins over the last listing: a lock must hide decrypted rows at once.
+        val locked = if (searchMode) null else vault?.takeIf { !it.unlocked } ?: c.lockedVault.takeIf { vault == null }
+        val source = if (locked != null) emptyList() else if (c.searchActive) c.searchRaw else c.raw
         val items = arrangeItems(source, c.filter, s.sortOrder)
         BrowserUiState(
             location = location,
@@ -181,15 +201,19 @@ class BrowserViewModel(
             missingFolder = c.missingFolder,
             query = c.query,
             searching = c.searching,
-            selection = c.selection,
+            selection = if (locked != null) emptySet() else c.selection,
             selectedBytes = selectedBytes(source, c.selection),
             uploads = if (searchMode) emptyList() else uploads,
-            detail = c.detail,
-            dialog = c.dialog,
+            detail = if (locked != null) null else c.detail,
+            dialog = if (locked != null) null else c.dialog,
             isFavorite = favorites.any { it.fileKey == null && it.location == location },
             favoriteLocations = favorites.filter { it.fileKey == null }.map { it.location }.toSet(),
             favoriteFiles = favorites.filter { it.location.bucket == location.bucket }.mapNotNull { it.fileKey }.toSet(),
             busy = c.busy,
+            vault = vault,
+            lockedVault = locked,
+            undecryptableCount = if (locked != null) 0 else c.undecryptableCount,
+            vaultRoots = vaultsNow.map { it.root }.toSet(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowserUiState(
         location, searchActive = searchMode, searchLocation = core.value.searchLocation,
@@ -199,8 +223,11 @@ class BrowserViewModel(
 
     init {
         if (searchMode && initialQuery.isNotEmpty()) setQuery(initialQuery)
+        observeVaults()
         viewModelScope.launch {
-            val cached = try { objects.cachedPage(location) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val insideLockedVault = !searchMode && vaultContaining(vaultList.value, location)?.unlocked == false
+            val cached = if (insideLockedVault) null
+                else try { objects.cachedPage(location) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (!searchMode && requestGeneration != 0) return@launch
             if (cached != null) {
                 core.update { it.copy(raw = cached.items, nextToken = cached.nextToken, initialLoading = false) }
@@ -221,6 +248,54 @@ class BrowserViewModel(
                 previous?.let { seen -> if (results.any { it !in seen }) refresh(silent = true) }
                 previous = results
             }
+        }
+    }
+
+    /**
+     * Drops everything decrypted (rows, selection, detail, dialogs, search results) as soon as the vault that
+     * holds this screen's content locks, and reloads when it unlocks again.
+     */
+    private fun observeVaults() {
+        val repo = vaults ?: return
+        // The vault this screen was last seen in. A forgotten vault leaves the list before its lock event arrives,
+        // so the event is matched against this rather than against "any vault that is gone" (which would wipe and
+        // reload every ordinary folder on the back stack, losing its rows when offline).
+        var seenVaultId: String? = null
+        viewModelScope.launch {
+            var wasLocked = false
+            repo.vaults.map { vaultContaining(it, location) }.distinctUntilChanged().collect { v ->
+                if (v != null) seenVaultId = v.id
+                if (searchMode) return@collect
+                val locked = v != null && !v.unlocked
+                if (locked) dropDecrypted(v)
+                else if (wasLocked && v != null) refresh()
+                wasLocked = locked
+            }
+        }
+        viewModelScope.launch {
+            repo.lockEvents.collect { id ->
+                if (searchMode) {
+                    // Results may hold names from the vault that just locked; run the search again.
+                    if (core.value.query.isNotBlank()) search(core.value.query, core.value.searchLocation, immediate = true)
+                } else if (vaultContaining(vaultList.value, location)?.id == id || seenVaultId == id ||
+                    core.value.lockedVault?.id == id
+                ) {
+                    dropDecrypted(vaultContaining(vaultList.value, location))
+                    refresh(silent = true)
+                }
+            }
+        }
+    }
+
+    private fun dropDecrypted(vault: Vault?) {
+        requestGeneration++
+        refreshJob?.cancel()
+        moreJob?.cancel()
+        allJob?.cancel()
+        core.update {
+            it.copy(raw = emptyList(), nextToken = null, selection = emptySet(), detail = null, dialog = null,
+                lockedVault = vault, undecryptableCount = 0, initialLoading = false, refreshing = false, syncing = false,
+                loadingMore = false, loadingAll = false, error = null, missingFolder = false, busy = false)
         }
     }
 
@@ -250,9 +325,11 @@ class BrowserViewModel(
             try {
                 val page = objects.listPage(location)
                 if (generation != requestGeneration) return@launch
+                val lockedPage = page.lockedVault
                 core.update { it.copy(raw = page.items, nextToken = page.nextToken, error = null,
                     initialLoading = false, refreshing = false, syncing = false,
-                    missingFolder = location.prefix.isNotEmpty() && !page.hasFolderMarker &&
+                    lockedVault = lockedPage, undecryptableCount = page.undecryptableCount,
+                    missingFolder = lockedPage == null && location.prefix.isNotEmpty() && !page.hasFolderMarker &&
                         page.items.isEmpty() && page.nextToken == null) }
             } catch (e: CancellationException) {
                 throw e
@@ -261,7 +338,7 @@ class BrowserViewModel(
                 val err = e.toUiError()
                 core.update { it.copy(error = err.takeIf { _ -> it.raw.isEmpty() }, initialLoading = false,
                     syncing = false, refreshing = false, missingFolder = err.kind == ErrorKind.NotFound) }
-                if (core.value.raw.isNotEmpty()) message(err.title)
+                if (core.value.raw.isNotEmpty()) message(userMessage(err))
             }
         }
     }
@@ -282,14 +359,15 @@ class BrowserViewModel(
                     val old = if (c.searchActive) current.searchRaw else current.raw
                     val merged = (old + page.items).distinctBy { it.selectionKey() }
                     if (c.searchActive) current.copy(searchRaw = merged, searchToken = next, loadingMore = false)
-                    else current.copy(raw = merged, nextToken = next, loadingMore = false)
+                    else current.copy(raw = merged, nextToken = next, loadingMore = false,
+                        undecryptableCount = current.undecryptableCount + page.undecryptableCount)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (generation != requestGeneration) return@launch
                 core.update { it.copy(loadingMore = false) }
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -469,7 +547,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -492,7 +570,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -514,7 +592,7 @@ class BrowserViewModel(
                 throw e
             } catch (e: Exception) {
                 core.update { it.copy(dialog = null) }
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -557,7 +635,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -568,6 +646,10 @@ class BrowserViewModel(
     fun copyLinks(files: List<FileItem.File>, clearSelection: Boolean = false) {
         if (files.isEmpty()) {
             message("请选择文件，文件夹没有链接")
+            return
+        }
+        if (files.any { it.encrypted }) {
+            message(linkBlockedReason(LinkAvailability.Encrypted, mixed = files.any { !it.encrypted }) ?: "加密文件不能复制链接")
             return
         }
         viewModelScope.launch {
@@ -583,7 +665,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             } finally {
                 core.update { it.copy(busy = false) }
             }
@@ -609,6 +691,10 @@ class BrowserViewModel(
             message("不能把文件夹移动到它自己里面")
             return
         }
+        if (vaults != null && crossesVaultBoundary(vaultList.value, d.items.firstOrNull()?.parentLocation() ?: location, target)) {
+            message(CROSS_VAULT_MESSAGE)
+            return
+        }
         if (d.items.any { it.parentLocation() == target }) {
             message("所选项目已在此目录中，请选择其他目录")
             return
@@ -631,7 +717,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             } finally {
                 core.update { it.copy(busy = false) }
             }
@@ -647,7 +733,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -665,7 +751,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }
@@ -677,7 +763,7 @@ class BrowserViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e.toUiError().title)
+                message(userMessage(e.toUiError()))
             }
         }
     }

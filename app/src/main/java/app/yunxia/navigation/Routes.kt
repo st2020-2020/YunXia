@@ -25,4 +25,14 @@ import kotlinx.serialization.Serializable
 @Serializable data object QuickUploadRoute
 @Serializable data object BackupRoute
 
+/** 新建加密保险箱: [parentPrefix] is where a new folder is made; [existingPrefix] turns that empty folder into the vault. */
+@Serializable data class VaultCreateRoute(
+    val bucket: String,
+    val region: String,
+    val parentPrefix: String = "",
+    val existingPrefix: String? = null,
+)
+@Serializable data class VaultOpenExistingRoute(val bucket: String, val region: String, val prefix: String)
+@Serializable data object VaultSettingsRoute
+
 fun Location.toRoute() = BrowserRoute(bucket.name, bucket.region, prefix)

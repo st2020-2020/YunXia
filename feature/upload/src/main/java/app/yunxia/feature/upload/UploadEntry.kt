@@ -61,11 +61,12 @@ fun UploadSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vm: UploadViewModel = viewModel(viewModelStoreOwner = owner) {
-        UploadViewModel(graph.objects, graph.transfers, graph.settings, graph.accounts, target, preselected)
+        UploadViewModel(graph.objects, graph.transfers, graph.settings, graph.accounts, target, preselected, graph.vaults)
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val accounts by graph.accounts.accounts.collectAsStateWithLifecycle()
     val active by graph.accounts.current.collectAsStateWithLifecycle()
+    val encryptedTarget by vm.encryptedTarget.collectAsStateWithLifecycle()
     val account = accounts.firstOrNull { it.id == target.accountId }
     val currentStarted by rememberUpdatedState(onStarted)
     val reviewed by rememberUpdatedState(target)
@@ -167,6 +168,7 @@ fun UploadSheet(
             canSwitch = accounts.size > 1,
             validDestination = account != null && state.target == target.location &&
                 account.manualBuckets?.contains(target.location.bucket) != false,
+            encryptedTarget = encryptedTarget,
         ), actions, now)
     }
     if (pickingAccount) {

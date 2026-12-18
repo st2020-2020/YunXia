@@ -307,10 +307,10 @@ private fun PdfFailure(cb: PreviewCallbacks) {
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("无法打开这个 PDF", color = PreviewColors.OnBackground, style = MaterialTheme.typography.titleMedium)
-        Text("文件可能已损坏或设有密码。可以下载后用其他应用打开。", color = PreviewColors.Muted, style = MaterialTheme.typography.bodyMedium)
+        Text("文件可能已损坏或设有密码。可以下载后用其他应用打开。".takeIf { !cb.encrypted } ?: "文件可能已损坏或设有密码。可以下载解密后的文件再打开。", color = PreviewColors.Muted, style = MaterialTheme.typography.bodyMedium)
         Row {
             TextButton(cb.onRetryContent) { Text("重试") }
-            TextButton(cb.onOpenExternal) { Text("用其他应用打开") }
+            if (!cb.encrypted) TextButton(cb.onOpenExternal) { Text("用其他应用打开") }
         }
     }
 }

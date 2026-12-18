@@ -77,10 +77,11 @@ internal fun LazyListScope.searchSections(state: BrowserUiState, actions: Browse
         state.searching -> item("loading") { SkeletonRow(count = 3) }
         state.error != null -> item("error") {
             val denied = state.error.kind == ErrorKind.AccessDenied
+            val locked = state.error.kind == ErrorKind.VaultLocked
             EmptyState(
-                if (denied) YunxiaIcons.Lock else YunxiaIcons.Warning,
-                if (denied) "没有此目录的访问权限" else "当前无法查询云端",
-                if (denied) "请选择可访问的目录，或确认账号权限。" else state.error.message,
+                if (denied || locked) YunxiaIcons.Lock else YunxiaIcons.Warning,
+                if (denied) "没有此目录的访问权限" else if (locked) "保险箱已锁定" else "当前无法查询云端",
+                if (denied) "请选择可访问的目录，或确认账号权限。" else if (locked) "请先回到保险箱文件夹解锁，再搜索里面的文件。" else state.error.message,
                 action = if (denied) YxAction("更换目录", actions.onChooseScope) else YxAction("重新加载", actions.onRefresh),
             )
         }

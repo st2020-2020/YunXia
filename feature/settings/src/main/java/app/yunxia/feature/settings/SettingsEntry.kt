@@ -24,6 +24,8 @@ data class SettingsShortcuts(
     val onQuickUpload: () -> Unit = {},
     /** 相册备份 (0.6). */
     val onBackup: () -> Unit = {},
+    /** 安全 → 加密保险箱 (0.7). */
+    val onVaults: () -> Unit = {},
 )
 
 /** Settings tab. */
@@ -33,7 +35,7 @@ fun SettingsScreen(
     shortcuts: SettingsShortcuts,
 ) {
     val graph = LocalDataGraph.current
-    val vm = viewModel { SettingsViewModel(graph.settings, graph.accounts, graph.security, graph.backup) }
+    val vm = viewModel { SettingsViewModel(graph.settings, graph.accounts, graph.security, graph.backup, graph.vaults) }
     val state by vm.state.collectAsStateWithLifecycle()
     val id = state.currentAccount?.id ?: return
     val history by remember(id) { graph.history.observe(id) }.collectAsStateWithLifecycle()

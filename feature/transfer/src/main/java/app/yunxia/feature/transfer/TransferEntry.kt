@@ -76,7 +76,7 @@ fun TransfersScreen(
             scope.launch {
                 try {
                     val settings = graph.settings.settings.value
-                    val links = group.completed.map { file ->
+                    val links = linkableFiles(group.completed).map { file ->
                         if (accountId == null || graph.accounts.current.value?.id != accountId) return@launch
                         val request = ShareRequest(
                             settings.defaultShareExpiry.seconds,

@@ -57,7 +57,7 @@ internal fun spaceCaption(bucket: BucketSummary): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AddMenu(actions: BrowserActions) {
+internal fun AddMenu(actions: BrowserActions, createVault: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
         Box(Modifier.size(35.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
@@ -68,6 +68,8 @@ internal fun AddMenu(actions: BrowserActions) {
         Text("添加", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         SheetRow(YunxiaIcons.Upload, "上传文件") { open = false; actions.onUpload() }
         SheetRow(YunxiaIcons.FolderPlus, "新建文件夹") { open = false; actions.onShowNewFolder() }
+        val create = actions.onCreateVault
+        if (createVault && create != null) SheetRow(YunxiaIcons.Lock, "新建加密保险箱") { open = false; create() }
         Spacer(Modifier.height(16.dp))
     }
 }

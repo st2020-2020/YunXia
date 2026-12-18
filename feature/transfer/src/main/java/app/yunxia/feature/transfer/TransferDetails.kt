@@ -66,6 +66,13 @@ internal fun TransferDetails(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(group.title, style = MaterialTheme.typography.titleMedium)
+                    if (group.encrypted) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(YunxiaIcons.Lock, null, Modifier.size(14.dp), tint = muted)
+                        Text(
+                            if (group.direction == TransferDirection.Download) "已加密 · 下载时在本机解密" else "已加密 · 上传前在本机加密",
+                            style = MaterialTheme.typography.bodySmall, color = muted,
+                        )
+                    }
                     if (group.active.isNotEmpty()) {
                         GroupProgress(group)
                         if (group.offline) Text("网络恢复后会继续传输，已完成的文件会保留。", style = MaterialTheme.typography.bodyMedium)
@@ -123,7 +130,7 @@ internal fun TransferDetails(
                         }
                         group.direction != TransferDirection.Delete -> Primary("查看目标位置") { actions.onViewLocation(task) }
                     }
-                    if (group.completed.isNotEmpty() && group.direction == TransferDirection.Upload) {
+                    if (group.completed.isNotEmpty() && group.direction == TransferDirection.Upload && !group.encrypted) {
                         if (group.section != TransferSection.Finished) {
                             TextButton({ actions.onViewLocation(task) }, Modifier.fillMaxWidth()) { Text("查看已上传的文件") }
                         }

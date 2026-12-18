@@ -84,8 +84,12 @@ internal fun TransferRow(group: TransferGroup, now: Long, actions: TransfersActi
                 Icon(directionIcon(group.direction), null, Modifier.size(21.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val meta = listOfNotNull(group.operation, task.bucket.name, group.total.takeIf { it > 0 }?.let { formatBytes(it) })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(group.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (group.encrypted) Icon(YunxiaIcons.Lock, "已加密", Modifier.size(14.dp), tint = muted)
+                }
+                val meta = listOfNotNull(group.operation, "加密".takeIf { group.encrypted }, task.bucket.name, group.total.takeIf { it > 0 }?.let { formatBytes(it) })
                 Text(meta.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

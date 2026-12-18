@@ -25,6 +25,7 @@ import app.yunxia.core.data.LocalDataGraph
 import app.yunxia.core.data.Location
 import app.yunxia.core.designsystem.component.rememberCopier
 import app.yunxia.core.oss.BucketRef
+import coil3.SingletonImageLoader
 import kotlinx.coroutines.launch
 
 /**
@@ -46,6 +47,8 @@ internal fun BrowserRoute(
     searchMode: Boolean = false,
     pickingShare: Boolean = false,
     onManageHistory: () -> Unit = {},
+    onCreateVault: ((parent: Location, existingFolder: Location?) -> Unit)? = null,
+    onOpenExistingVault: ((folder: Location) -> Unit)? = null,
 ) {
     val graph = LocalDataGraph.current
     val account = remember { graph.accounts.current.value } ?: return
@@ -59,7 +62,7 @@ internal fun BrowserRoute(
     val vm: BrowserViewModel = viewModel(key = "browser:$accountId:$searchMode:" + location.bucket.region + ":" + location.ossPath) {
         BrowserViewModel(location, graph.objects, graph.transfers, graph.settings, graph.buckets,
             searchMode = searchMode, initialQuery = savedQuery, initialFilter = savedFilter,
-            initialViewMode = savedView, initialPrefix = savedPrefix)
+            initialViewMode = savedView, initialPrefix = savedPrefix, vaults = graph.vaults)
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val history = if (searchMode) {
@@ -73,7 +76,11 @@ internal fun BrowserRoute(
         }
     }
     fun saveSearch() {
-        if (searchMode && searchPrefix(savedQuery).isNotBlank()) graph.history.rememberQuery(accountId, savedQuery)
+        if (searchMode && searchPrefix(savedQuery).isNotBlank() &&
+            graph.vaults.vaultOf(vm.uiState.value.searchLocation) == null) {
+            // Searches inside a vault are plaintext names; the history has no location, so skip them all.
+            graph.history.rememberQuery(accountId, savedQuery)
+        }
     }
 
     val snackbar = remember { SnackbarHostState() }
@@ -95,7 +102,7 @@ internal fun BrowserRoute(
                     val result = snackbar.showSnackbar(
                         message = effect.text,
                         actionLabel = if (effect.viewTransfers && openTransfers != null) "查看" else null,
-                        duration = SnackbarDuration.Short,
+                        duration = if (effect.text.length > 24) SnackbarDuration.Long else SnackbarDuration.Short,
                     )
                     if (result == SnackbarResult.ActionPerformed) openTransfers?.invoke()
                 }
@@ -107,7 +114,14 @@ internal fun BrowserRoute(
         }
     }
 
-    val actions = remember(vm, location) {
+    // Decoded vault thumbnails must not outlive the lock in the in-memory image cache.
+    LaunchedEffect(graph) {
+        graph.vaults.lockEvents.collect {
+            try { SingletonImageLoader.get(context).memoryCache?.clear() } catch (_: Exception) { }
+        }
+    }
+
+    val actions = remember(vm, location, onCreateVault, onOpenExistingVault) {
         BrowserActions(
             onBack = onBack,
             onNavigate = {
@@ -167,6 +181,10 @@ internal fun BrowserRoute(
             onToggleFileFavorite = vm::toggleFileFavorite,
             onOpenFavoriteFile = { onOpenPreview(location.bucket, it) },
             onPauseResume = vm::pauseOrResume,
+            onCreateVault = onCreateVault?.let { create -> { create(location, null) } },
+            onMakeVault = onCreateVault?.let { create -> { folder -> create(folder.location.parent ?: Location(folder.location.bucket), folder.location) } },
+            onOpenExistingVault = onOpenExistingVault?.let { open -> { folder -> open(folder.location) } },
+            onLockVault = { graph.vaults.lock(it) },
             onOpenRamConsole = {
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, "https://ram.console.aliyun.com".toUri()))
@@ -177,7 +195,8 @@ internal fun BrowserRoute(
         )
     }
 
-    BrowserContent(state = state.copy(history = history, pickingShare = pickingShare),
+    val shown = if (pickingShare) state.copy(items = visibleWhenPickingShare(state.items)) else state
+    BrowserContent(state = shown.copy(history = history, pickingShare = pickingShare),
         actions = actions, thumbnails = thumbnails, snackbarHostState = snackbar, home = home)
     if (choosingScope) {
         FolderPickerRoute(

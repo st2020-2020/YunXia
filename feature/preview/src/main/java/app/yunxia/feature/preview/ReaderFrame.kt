@@ -102,7 +102,7 @@ internal fun ReaderFrame(
                         )
                         if (sideTools) Box(Modifier.fillMaxWidth(.48f)) { tools?.invoke() }
                         if (headerAction != null) headerAction()
-                        else IconButton(cb.onShare, Modifier.size(48.dp)) {
+                        else if (!cb.encrypted) IconButton(cb.onShare, Modifier.size(48.dp)) {
                             Icon(YunxiaIcons.Share, "分享链接", Modifier.size(22.dp))
                         }
                         IconButton({ options = true }, Modifier.size(48.dp)) {
@@ -184,10 +184,10 @@ internal fun FileOptions(
             )
             Option(YunxiaIcons.Star, if (cb.isFavorite) "移出常用" else "加入常用", action(cb.onFavorite))
             Option(YunxiaIcons.Edit, "重命名", action(cb.onRename))
-            Option(YunxiaIcons.Share, "分享链接", action(cb.onShare))
+            if (!file.encrypted) Option(YunxiaIcons.Share, "分享链接", action(cb.onShare))
             if (copyAll != null) Option(YunxiaIcons.Copy, "复制全文", action(copyAll))
             Option(YunxiaIcons.Download, "下载", action(cb.onDownload))
-            Option(YunxiaIcons.ExternalLink, "用其他应用打开", action(cb.onOpenExternal))
+            if (!file.encrypted) Option(YunxiaIcons.ExternalLink, "用其他应用打开", action(cb.onOpenExternal))
             Option(YunxiaIcons.Info, "文件信息", action(cb.onInfo))
             HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Option(YunxiaIcons.Trash, "删除", action(cb.onDelete), destructive = true)

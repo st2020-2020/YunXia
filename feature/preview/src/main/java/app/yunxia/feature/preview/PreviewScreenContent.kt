@@ -100,6 +100,8 @@ internal class PreviewCallbacks(
     val onOpened: (String) -> Unit = {},
     val onReading: (ReadingProgress) -> Unit = {},
     val onAcceptVersion: (ReadingProgress) -> Unit = {},
+    /** The file is inside an encrypted vault: no share link, no hand-off to other apps. */
+    val encrypted: Boolean = false,
 )
 
 private val BarContentPadding = PaddingValues(horizontal = 4.dp)
@@ -142,17 +144,19 @@ internal fun PreviewScreenContent(
 private fun PreviewFailure(state: PreviewUiState, cb: PreviewCallbacks) {
     val error = state.failure
     val missing = error?.kind == ErrorKind.NotFound
+    val vault = vaultFailureText(error?.kind)
     val retry = if (state.phase == PreviewPhase.Failed) cb.onRetry else cb.onRetryContent
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         TopBar(state.file?.name ?: cb.fileName, null, cb.onBack, null)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             ErrorPanel(
-                title = if (missing) "文件不存在" else error?.title ?: "加载失败",
-                message = if (missing) "文件可能已被移动或删除。可以到原目录查看。" else error?.message ?: "请稍后重试。",
-                icon = if (missing) YunxiaIcons.File else YunxiaIcons.Warning,
-                code = error?.code.takeUnless { missing || error?.kind == ErrorKind.Network },
+                title = vault?.title ?: if (missing) "文件不存在" else error?.title ?: "加载失败",
+                message = vault?.message ?: if (missing) "文件可能已被移动或删除。可以到原目录查看。" else error?.message ?: "请稍后重试。",
+                icon = if (missing) YunxiaIcons.File else if (error?.kind == ErrorKind.VaultLocked) YunxiaIcons.Lock else YunxiaIcons.Warning,
+                code = error?.code.takeUnless { missing || vault != null || error?.kind == ErrorKind.Network },
                 requestId = error?.requestId.takeUnless { missing },
                 primaryAction = when {
+                    vault != null -> YxAction("返回", cb.onBack)
                     missing -> YxAction("查看原目录", cb.onShowLocation)
                     error?.retryable != false || error.kind == ErrorKind.Network -> YxAction("重试", retry)
                     state.file != null && error.kind == ErrorKind.Unknown -> YxAction("下载", cb.onDownload)
@@ -160,7 +164,7 @@ private fun PreviewFailure(state: PreviewUiState, cb: PreviewCallbacks) {
                 },
                 secondaryAction = when {
                     missing && cb.isFavorite -> YxAction("移出常用", cb.onFavorite)
-                    state.kind == PreviewKind.Spreadsheet && error?.kind == ErrorKind.Unknown &&
+                    !cb.encrypted && state.kind == PreviewKind.Spreadsheet && error?.kind == ErrorKind.Unknown &&
                         (state.file?.size ?: Long.MAX_VALUE) <= PDF_PREVIEW_LIMIT_BYTES ->
                         YxAction("用其他应用打开", cb.onOpenExternal)
                     else -> null
@@ -207,7 +211,7 @@ private fun BoxScope.ReadyContent(
         PreviewKind.Audio -> if (media != null) AudioPane(file.name, media)
         PreviewKind.Text, PreviewKind.Pdf, PreviewKind.Spreadsheet -> Unit
         PreviewKind.Archived -> Box(Modifier.fillMaxSize().padding(top = topInset)) { ArchivedMessage(cb.onTryArchived) }
-        PreviewKind.Unsupported -> UnsupportedPane(file, cb.onOpenExternal, cb.onDownload, Modifier.padding(top = topInset))
+        PreviewKind.Unsupported -> UnsupportedPane(file, cb.onOpenExternal, cb.onDownload, Modifier.padding(top = topInset), allowExternal = !cb.encrypted)
     }
 
     AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
@@ -318,6 +322,7 @@ private fun UnsupportedPane(
     onOpenExternal: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
+    allowExternal: Boolean = true,
 ) {
     Column(
         modifier.fillMaxSize().padding(32.dp),
@@ -335,7 +340,7 @@ private fun UnsupportedPane(
             Modifier.padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Button(onClick = onOpenExternal, modifier = Modifier.heightIn(min = 48.dp)) {
+            if (allowExternal) Button(onClick = onOpenExternal, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(YunxiaIcons.ExternalLink, null, Modifier.size(18.dp))
                 Text("用其他应用打开", Modifier.padding(start = 8.dp))
             }
@@ -396,7 +401,7 @@ private fun TopBar(title: String, subtitle: String?, onBack: () -> Unit, onMore:
 @Composable
 private fun ActionBar(cb: PreviewCallbacks) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-        ActionItem(YunxiaIcons.Link, "分享链接", PreviewColors.OnBackground, cb.onShare)
+        if (!cb.encrypted) ActionItem(YunxiaIcons.Link, "分享链接", PreviewColors.OnBackground, cb.onShare)
         ActionItem(YunxiaIcons.Download, "下载", PreviewColors.OnBackground, cb.onDownload)
         ActionItem(YunxiaIcons.Trash, "删除", PreviewColors.Danger, cb.onDelete)
     }
@@ -453,7 +458,8 @@ private fun InfoSheet(state: PreviewUiState, cb: PreviewCallbacks) {
             val f = info.file
             val d = info.details
             val path = "oss://${f.bucket.name}/${f.key}"
-            KeyValueRow("路径", path, mono = true, onCopy = { copy(path) })
+            if (f.encrypted) KeyValueRow("加密", "已加密（保险箱内的文件）")
+            KeyValueRow("路径", path, mono = true, onCopy = if (f.encrypted) null else { { copy(path) } })
             KeyValueRow("大小", formatBytes(f.size))
             f.lastModifiedMillis?.let { KeyValueRow("修改时间", formatShortDate(it)) }
             KeyValueRow("存储类型", storageClassLabel(f.storageClass))
@@ -461,10 +467,10 @@ private fun InfoSheet(state: PreviewUiState, cb: PreviewCallbacks) {
                 d != null -> {
                     d.contentType?.let { KeyValueRow("类型", it) }
                     d.imageSize?.let { KeyValueRow("尺寸", "${it.first} × ${it.second}") }
-                    d.effectiveAcl?.let { KeyValueRow("访问权限", aclLabel(it)) }
+                    d.effectiveAcl?.takeIf { !f.encrypted }?.let { KeyValueRow("访问权限", aclLabel(it)) }
                     (d.file.eTag ?: f.eTag)?.let { tag -> KeyValueRow("ETag", tag, mono = true, onCopy = { copy(tag) }) }
                     d.crc64?.let { KeyValueRow("CRC64", it, mono = true) }
-                    d.publicUrl?.let { u -> KeyValueRow("公开地址", u, mono = true, onCopy = { copy(u) }) }
+                    d.publicUrl?.takeIf { !f.encrypted }?.let { u -> KeyValueRow("公开地址", u, mono = true, onCopy = { copy(u) }) }
                     d.userMeta.forEach { (k, v) -> KeyValueRow("元数据 $k", v) }
                 }
                 info.error != null -> Text(

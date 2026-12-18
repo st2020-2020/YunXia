@@ -127,6 +127,7 @@ internal fun UploadSheetContent(
                 enabled = state.canSwitch && confirm && !state.submitting)
             DestinationRow(YunxiaIcons.Bucket, "空间", state.target.bucket.name, actions.onChangeSpace, !state.submitting)
             DestinationRow(YunxiaIcons.Folder, "目录", state.target.prefix.ifEmpty { "根目录" }, actions.onChangeTarget, !state.submitting)
+            if (state.encryptedTarget) InfoBanner(YunxiaIcons.Lock, ENCRYPTED_UPLOAD_NOTICE)
             if (state.switching && state.validDestination) {
                 InfoBanner(YunxiaIcons.Info, "确认上传后，存储页也会切换到「${state.accountName}」。")
             }
@@ -321,11 +322,18 @@ private fun OptionsSection(state: UploadUiState, actions: UploadActions, nowMill
             icon = YunxiaIcons.Image, title = "上传前压缩图片", checked = o.compressImages,
             onCheckedChange = actions.onCompress, subtitle = "压缩后再上传，节省流量；手机里的原图不受影响",
         )
-        Text(
-            "上传完成后复制链接", style = MaterialTheme.typography.labelLarge, color = YunxiaTheme.colors.mutedText,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-        )
-        ChoiceChipRow(CopyLabels, CopyFormats.indexOf(o.copyLinkFormat), { actions.onCopyFormat(CopyFormats[it]) })
+        if (state.encryptedTarget) {
+            Text(
+                ENCRYPTED_NO_LINK_NOTICE, style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
+        } else {
+            Text(
+                "上传完成后复制链接", style = MaterialTheme.typography.labelLarge, color = YunxiaTheme.colors.mutedText,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+            )
+            ChoiceChipRow(CopyLabels, CopyFormats.indexOf(o.copyLinkFormat), { actions.onCopyFormat(CopyFormats[it]) })
+        }
     }
 }
 

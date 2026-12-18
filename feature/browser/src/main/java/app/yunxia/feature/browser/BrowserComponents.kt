@@ -65,6 +65,7 @@ import app.yunxia.core.designsystem.icon.YunxiaIcons
 import app.yunxia.core.designsystem.theme.YunxiaTheme
 import app.yunxia.core.oss.StorageClass
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -110,7 +111,11 @@ internal fun FileThumb(
         val context = LocalContext.current
         val key = remember(file.key, file.eTag, px, thumbnails) { thumbnails.cacheKey(file, px) }
         val request = remember(key) {
-            ImageRequest.Builder(context).data(url).memoryCacheKey(key).diskCacheKey(key).build()
+            val request = ImageRequest.Builder(context).data(url).memoryCacheKey(key)
+            // Decrypted vault content must not be written to Coil's disk cache.
+            if (app.yunxia.core.data.VaultUrls.isDecrypted(url)) request.diskCachePolicy(CachePolicy.DISABLED)
+            else request.diskCacheKey(key)
+            request.build()
         }
         AsyncImage(
             model = request,
@@ -123,6 +128,12 @@ internal fun FileThumb(
     } else {
         FileTypeTile(file.kind.toTile(), modifier, size = tileSize, cornerRadius = corner)
     }
+}
+
+/** Subtle 「未加密」 tag for plain entries inside an unlocked vault. */
+@Composable
+internal fun PlainTag() {
+    Text(PLAIN_TAG, style = MaterialTheme.typography.labelSmall, color = YunxiaTheme.colors.mutedText, maxLines = 1)
 }
 
 /** Storage-class badge, only for exceptions. */
@@ -155,10 +166,38 @@ private fun Modifier.fileLine(inset: Dp = 71.dp): Modifier {
     }
 }
 
+/**
+ * Folder icon with a small lock badge for encrypted folders. A vault root gets a filled badge, folders
+ * inside a vault a quieter outlined one. Drawn here (not in the design system) to keep the change local.
+ */
+@Composable
+internal fun FolderTile(folder: FileItem.Folder, size: Dp, vaultRoot: Boolean = false, modifier: Modifier = Modifier) {
+    if (!folder.encrypted && !vaultRoot) {
+        FileTypeTile(FileTileKind.Folder, modifier, size = size)
+        return
+    }
+    val badge = if (vaultRoot) size * .5f else size * .42f
+    Box(modifier.size(size)) {
+        FileTypeTile(FileTileKind.Folder, size = size)
+        Box(
+            Modifier.align(Alignment.BottomEnd).size(badge).clip(CircleShape)
+                .background(if (vaultRoot) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.surface)
+                .then(if (vaultRoot) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                YunxiaIcons.Lock, if (vaultRoot) "加密保险箱" else "已加密",
+                tint = if (vaultRoot) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(badge * .66f),
+            )
+        }
+    }
+}
+
 @Composable
 private fun FolderMore(
     folder: FileItem.Folder, favorite: Boolean, onFavorite: () -> Unit,
-    modifier: Modifier = Modifier, actions: BrowserActions? = null,
+    modifier: Modifier = Modifier, actions: BrowserActions? = null, vaultMenu: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -186,6 +225,20 @@ private fun FolderMore(
                     text = { Text("删除") }, leadingIcon = { Icon(YunxiaIcons.Trash, null) },
                     onClick = { open = false; actions.onDelete(listOf(folder)) },
                 )
+                if (vaultMenu && canConvertToVault(folder, searching = false, pickingShare = false)) {
+                    actions.onMakeVault?.let { make ->
+                        DropdownMenuItem(
+                            text = { Text("设为加密保险箱") }, leadingIcon = { Icon(YunxiaIcons.Lock, null) },
+                            onClick = { open = false; make(folder) },
+                        )
+                    }
+                    actions.onOpenExistingVault?.let { openExisting ->
+                        DropdownMenuItem(
+                            text = { Text("作为加密文件夹打开") }, leadingIcon = { Icon(YunxiaIcons.Lock, null) },
+                            onClick = { open = false; openExisting(folder) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -202,6 +255,9 @@ internal fun FolderRow(
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
     actions: BrowserActions? = null,
+    vaultRoot: Boolean = false,
+    vaultMenu: Boolean = false,
+    plain: Boolean = false,
 ) {
     Row(
         modifier.fileLine().fillMaxWidth().heightIn(min = 60.dp)
@@ -211,15 +267,16 @@ internal fun FolderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(15.dp),
     ) {
-        FileTypeTile(FileTileKind.Folder, size = 32.dp)
+        FolderTile(folder, 32.dp, vaultRoot)
         Column(Modifier.weight(1f)) {
             Text(folder.name, style = MaterialTheme.typography.bodyLarge, letterSpacing = (-.24).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (plain) PlainTag()
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (selectionMode) SelectMark(selected, Modifier.padding(end = 12.dp))
-        else if (onFavorite != null) FolderMore(folder, favorite, onFavorite, actions = actions)
+        else if (onFavorite != null) FolderMore(folder, favorite, onFavorite, actions = actions, vaultMenu = vaultMenu)
         else Icon(YunxiaIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(end = 4.dp).size(20.dp))
     }
 }
@@ -235,6 +292,7 @@ internal fun FileRow(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
     parentPath: String? = null,
+    plain: Boolean = false,
 ) {
     val stackMeta = LocalWindowInfo.current.containerDpSize.width < 360.dp || LocalDensity.current.fontScale > 1.18f
     Row(
@@ -250,6 +308,7 @@ internal fun FileRow(
             Text(file.name, style = MaterialTheme.typography.bodyLarge, letterSpacing = (-.24).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (stackMeta) Text(formatBytes(file.size), style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText)
             StorageBadge(file.storageClass)
+            if (plain) PlainTag()
             if (parentPath != null) {
                 Text(parentPath, style = YunxiaTheme.mono, color = YunxiaTheme.colors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -277,6 +336,9 @@ internal fun GridCell(
     actions: BrowserActions,
     favorite: Boolean,
     modifier: Modifier = Modifier,
+    vaultRoot: Boolean = false,
+    vaultMenu: Boolean = false,
+    plain: Boolean = false,
 ) {
     val scale by androidx.compose.animation.core.animateFloatAsState(
         if (selected) .91f else 1f,
@@ -292,19 +354,20 @@ internal fun GridCell(
             Box(Modifier.padding(top = 8.dp).size(56.dp).graphicsLayer { scaleX = scale; scaleY = scale },
                 contentAlignment = Alignment.Center) {
                 when (item) {
-                    is FileItem.Folder -> FileTypeTile(FileTileKind.Folder, size = 50.dp)
+                    is FileItem.Folder -> FolderTile(item, 50.dp, vaultRoot)
                     is FileItem.File -> FileThumb(item, thumbnails, thumbPx, Modifier.size(50.dp), tileSize = 50.dp)
                 }
             }
             Text(item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (item is FileItem.File) Text(formatBytes(item.size), style = MaterialTheme.typography.labelSmall,
                 maxLines = 1, color = YunxiaTheme.colors.mutedText)
+            if (plain) PlainTag()
         }
         if (selectionMode) SelectMark(selected, Modifier.align(Alignment.TopStart).padding(4.dp))
         else {
             val more = Modifier.align(Alignment.TopEnd).size(48.dp)
             when (item) {
-                is FileItem.Folder -> FolderMore(item, favorite, { actions.onToggleFavorite(item.location) }, more, actions)
+                is FileItem.Folder -> FolderMore(item, favorite, { actions.onToggleFavorite(item.location) }, more, actions, vaultMenu)
                 is FileItem.File -> IconButton(onClick = { actions.onOpenDetail(item) }, modifier = more) {
                     Icon(YunxiaIcons.More, "更多操作：${item.name}", Modifier.size(18.dp))
                 }

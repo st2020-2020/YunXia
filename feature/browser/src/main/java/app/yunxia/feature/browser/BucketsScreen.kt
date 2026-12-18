@@ -113,6 +113,7 @@ internal fun BucketsRoute(
     onUpload: (Location) -> Unit,
     onSearch: (Location) -> Unit,
     chooseSpace: Boolean,
+    onCreateVault: ((parent: Location, existingFolder: Location?) -> Unit)? = null,
 ) {
     val graph = LocalDataGraph.current
     val vm: BucketsViewModel = viewModel { BucketsViewModel(graph.accounts, graph.buckets) }
@@ -199,6 +200,7 @@ internal fun BucketsRoute(
                 BrowserRoute(
                     Location(shown), onOpenLocation, {}, onOpenPreview, onShareLink, onUpload, onSearch,
                     home = if (shown == bucket) home else lastHome,
+                    onCreateVault = onCreateVault,
                 )
             }
         }

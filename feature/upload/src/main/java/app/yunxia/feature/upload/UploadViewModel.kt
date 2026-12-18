@@ -13,6 +13,7 @@ import app.yunxia.core.data.SettingsRepository
 import app.yunxia.core.data.TransferRepository
 import app.yunxia.core.data.UploadItem
 import app.yunxia.core.data.UploadOptions
+import app.yunxia.core.data.VaultRepository
 import app.yunxia.core.oss.StorageClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -44,6 +45,8 @@ data class UploadUiState(
     val switching: Boolean = false,
     val canSwitch: Boolean = false,
     val validDestination: Boolean = true,
+    /** The target is inside an encrypted vault (0.7): files are encrypted on this device before upload. */
+    val encryptedTarget: Boolean = false,
 ) {
     val selected: List<UploadItem> get() = incoming.filterNot { it.uri in excluded }
     val incomingBytes: Long get() = selected.sumOf { it.size.coerceAtLeast(0) }
@@ -64,6 +67,7 @@ class UploadViewModel(
     private val accounts: AccountRepository,
     target: UploadDestination,
     preselected: List<UploadItem>,
+    private val vaults: VaultRepository? = null,
 ) : ViewModel() {
 
     private data class Selection(val items: List<UploadItem>, val excluded: Set<String> = emptySet())
@@ -74,6 +78,17 @@ class UploadViewModel(
     private var submitted = false
     private val newFolder = MutableStateFlow<NewFolderState?>(null)
     private var sourceAccount = accounts.current.value?.id
+    private val _encryptedTarget = MutableStateFlow(false)
+    /** The (resolved) target encrypts uploads: inside a vault and not under a plain folder. */
+    val encryptedTarget: StateFlow<Boolean> = _encryptedTarget
+
+    /** Everything created inside a vault is encrypted, whatever the folder it lands in. */
+    private fun resolve(destination: UploadDestination): Boolean =
+        vaults != null && vaultFor(vaults.vaults.value, accounts.current.value?.id, destination) != null
+
+    private fun refreshEncrypted(destination: UploadDestination) { _encryptedTarget.value = resolve(destination) }
+
+    init { refreshEncrypted(target) }
 
     val uiState: StateFlow<UploadUiState> = combine(
         targetFlow, incoming, options, submitting, newFolder,
@@ -88,7 +103,7 @@ class UploadViewModel(
     val events: Flow<UploadEvent> = _events.receiveAsFlow()
 
     fun setTarget(destination: UploadDestination) {
-        if (!submitting.value) targetFlow.value = destination
+        if (!submitting.value) { targetFlow.value = destination; refreshEncrypted(destination) }
     }
 
     // ----- options (persisted to settings) -----
@@ -134,10 +149,11 @@ class UploadViewModel(
         val files = incoming.value
         val items = files.items.filterNot { it.uri in files.excluded }
         if (items.isEmpty()) return
-        val confirmedOptions = options.value
+        val chosenOptions = options.value
         submitting.value = true
         viewModelScope.launch {
             try {
+                val confirmedOptions = optionsForTarget(chosenOptions, resolve(reviewed))
                 val account = accounts.accounts.value.firstOrNull { it.id == reviewed.accountId }
                 if (account == null || accounts.current.value?.id != sourceAccount ||
                     account.manualBuckets?.contains(reviewed.location.bucket) == false) {

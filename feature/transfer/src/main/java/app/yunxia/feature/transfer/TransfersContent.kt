@@ -136,20 +136,22 @@ internal fun TransferErrorContent(
         return
     }
     val icon = when (error.kind) {
-        ErrorKind.AccessDenied, ErrorKind.InvalidCredentials, ErrorKind.CredentialsExpired -> YunxiaIcons.Lock
+        ErrorKind.AccessDenied, ErrorKind.InvalidCredentials, ErrorKind.CredentialsExpired,
+        ErrorKind.VaultLocked, ErrorKind.WrongPassword -> YunxiaIcons.Lock
         ErrorKind.Network -> YunxiaIcons.Wifi
         else -> YunxiaIcons.Warning
     }
     val ramRelevant = error.kind == ErrorKind.AccessDenied || error.suggestedPolicy != null
     ErrorPanel(
-        title = error.title,
-        message = error.message,
+        title = vaultErrorTitle(error),
+        message = listOfNotNull(error.message.takeIf { it.isNotBlank() && vaultErrorHint(error.kind) == null }, vaultErrorHint(error.kind))
+            .joinToString("\n"),
         modifier = modifier,
         icon = icon,
         code = error.code,
         requestId = error.requestId,
         codeBlock = error.suggestedPolicy,
-        primaryAction = if (error.retryable && !task.pendingSourceDelete) YxAction("重试", onRetry) else null,
+        primaryAction = if ((error.retryable || error.kind == ErrorKind.VaultLocked) && !task.pendingSourceDelete) YxAction("重试", onRetry) else null,
         secondaryAction = if (ramRelevant) YxAction("打开 RAM 控制台", onOpenRam) else YxAction("关闭", onClose),
     )
 }

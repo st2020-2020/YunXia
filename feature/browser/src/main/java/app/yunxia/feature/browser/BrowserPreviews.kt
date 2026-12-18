@@ -94,6 +94,45 @@ private fun BrowserListPreview() = PreviewTheme {
     BrowserContent(Fake.state.copy(uploads = listOf(Fake.upload)), BrowserActions(), null, remember { SnackbarHostState() })
 }
 
+@Preview(name = "vault unlocked", showBackground = true, widthDp = 380, heightDp = 780)
+@Composable
+private fun BrowserVaultPreview() = PreviewTheme {
+    val vault = app.yunxia.core.data.fake.FakeVaults.unlocked
+    val inside = Fake.items.map {
+        when (it) {
+            is FileItem.Folder -> it.copy(encrypted = true)
+            is FileItem.File -> it.copy(encrypted = true)
+        }
+    }
+    BrowserContent(
+        Fake.state.copy(
+            location = vault.root, items = inside, vault = vault, undecryptableCount = 2,
+            vaultRoots = setOf(vault.root),
+        ),
+        BrowserActions(), null, remember { SnackbarHostState() },
+    )
+}
+
+@Preview(name = "vault locked", showBackground = true, widthDp = 380, heightDp = 780)
+@Composable
+private fun BrowserLockedVaultPreview() = PreviewTheme {
+    val vault = app.yunxia.core.data.fake.FakeVaults.locked
+    BrowserContent(
+        Fake.state.copy(location = vault.root, items = emptyList(), vault = vault, lockedVault = vault),
+        BrowserActions(), null, remember { SnackbarHostState() },
+    )
+}
+
+@Preview(name = "vault root in list", showBackground = true, widthDp = 380, heightDp = 300)
+@Composable
+private fun VaultRootRowPreview() = PreviewTheme {
+    val vault = app.yunxia.core.data.fake.FakeVaults.locked
+    androidx.compose.foundation.layout.Column {
+        FolderRow(FileItem.Folder("私密", vault.root, encrypted = true), false, false, {}, vaultRoot = true)
+        FolderRow(FileItem.Folder("子文件夹", vault.root.child("子文件夹"), encrypted = true), false, false, {})
+    }
+}
+
 @Preview(name = "browser grid", showBackground = true, widthDp = 380, heightDp = 780)
 @Composable
 private fun BrowserGridPreview() = PreviewTheme {

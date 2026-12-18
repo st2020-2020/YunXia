@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.FileItem
 import app.yunxia.core.designsystem.component.FileTileKind
 import app.yunxia.core.designsystem.component.FileTypeTile
@@ -82,6 +83,7 @@ internal fun ImagePage(
     var loading by remember(file.key, original, attempt) { mutableStateOf(true) }
     var failed by remember(file.key, original, attempt) { mutableStateOf(false) }
     var loaded by remember(file.key, original, attempt) { mutableStateOf(false) }
+    var failure by remember(file.key, original, attempt) { mutableStateOf<ErrorKind?>(null) }
 
     LaunchedEffect(isCurrent) { if (!isCurrent) zoom.reset() }
     LaunchedEffect(isCurrent, loaded) { if (isCurrent && loaded) onOpened(file.key) }
@@ -95,7 +97,7 @@ internal fun ImagePage(
         ImageRequest.Builder(context)
             .data(url)
             .memoryCacheKey(cacheKey)
-            .diskCacheKey(cacheKey)
+            .diskCacheFor(url, cacheKey)
             .apply { if (original) placeholderMemoryCacheKey(urls.cacheOwner + "/" + imageCacheKey(file, false)) }
             .size(if (original) 4096 else 2048, if (original) 4096 else 2048)
             .crossfade(true)
@@ -112,6 +114,7 @@ internal fun ImagePage(
                 onState = { s ->
                     loading = s is AsyncImagePainter.State.Loading
                     failed = s is AsyncImagePainter.State.Error
+                    failure = (s as? AsyncImagePainter.State.Error)?.result?.throwable?.let(::vaultErrorKindOf)
                     loaded = s is AsyncImagePainter.State.Success
                 },
             )
@@ -128,9 +131,11 @@ internal fun ImagePage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("图片加载失败", color = PreviewColors.OnBackground, style = MaterialTheme.typography.bodyLarge)
-                Text("请检查网络后重试。", color = PreviewColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(onClick = { attempt++ }) { Text("重试") }
+                val vault = vaultFailureText(failure)
+                Text(vault?.title ?: "图片加载失败", color = PreviewColors.OnBackground, style = MaterialTheme.typography.bodyLarge)
+                Text(vault?.message ?: "请检查网络后重试。", color = PreviewColors.Muted, style = MaterialTheme.typography.bodyMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                if (vault == null) OutlinedButton(onClick = { attempt++ }) { Text("重试") }
             }
         }
     }
@@ -225,7 +230,7 @@ internal fun Filmstrip(
                     val ck = urls.thumbnailCacheKey(f, 160)
                     val ctx = LocalContext.current
                     val req = remember(ck) {
-                        ImageRequest.Builder(ctx).data(thumb).memoryCacheKey(ck).diskCacheKey(ck).build()
+                        ImageRequest.Builder(ctx).data(thumb).memoryCacheKey(ck).diskCacheFor(thumb, ck).build()
                     }
                     AsyncImage(
                         model = req, contentDescription = null, contentScale = ContentScale.Crop,
@@ -235,4 +240,21 @@ internal fun Filmstrip(
             }
         }
     }
+}
+
+/** Decrypted vault content must not be written to Coil's disk cache; everything else keeps [key]. */
+internal fun ImageRequest.Builder.diskCacheFor(url: String?, key: String): ImageRequest.Builder =
+    if (url != null && app.yunxia.core.data.VaultUrls.isDecrypted(url)) diskCachePolicy(coil3.request.CachePolicy.DISABLED)
+    else diskCacheKey(key)
+
+/** Vault error behind a failed image request: the loopback server answers 422 / 423 for tampered / locked. */
+internal fun vaultErrorKindOf(error: Throwable): ErrorKind? {
+    var t: Throwable? = error
+    while (t != null) {
+        (t as? coil3.network.HttpException)?.let { return vaultErrorKindForHttp(it.response.code) }
+        (t as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.let { return vaultErrorKindForHttp(it.responseCode) }
+        (t as? app.yunxia.core.data.AppException)?.let { return it.error.kind.takeIf { k -> vaultFailureText(k) != null } }
+        t = t.cause?.takeIf { it !== t }
+    }
+    return null
 }

@@ -21,7 +21,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -221,6 +225,8 @@ internal fun TargetPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val graph = LocalDataGraph.current
+    val vaults by graph.vaults.vaults.collectAsStateWithLifecycle()
+    val active by graph.accounts.current.collectAsStateWithLifecycle()
     val vm: TargetPickerViewModel = viewModel(viewModelStoreOwner = rememberViewModelStoreOwner()) {
         TargetPickerViewModel(accounts, initialAccountId, initialLocation, graph.buckets, graph.objects)
     }
@@ -229,6 +235,7 @@ internal fun TargetPickerDialog(
         state, vm::chooseAccount, vm::open, vm::up, vm::retry, vm::loadMore,
         onPick = { location -> state.accountId?.let { onPick(it, location) } },
         onDismiss = onDismiss,
+        inVault = locationInVault(vaults, active?.id, state.accountId, state.location),
     )
 }
 
@@ -243,6 +250,7 @@ internal fun TargetPickerContent(
     onLoadMore: () -> Unit = {},
     onPick: (Location) -> Unit = {},
     onDismiss: () -> Unit = {},
+    inVault: Boolean = false,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -279,8 +287,12 @@ internal fun TargetPickerContent(
                                 location.ossPath, style = YunxiaTheme.mono, color = YunxiaTheme.colors.mutedText,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                            if (inVault) Text(
+                                BACKUP_VAULT_REASON, color = YunxiaTheme.colors.mutedText,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                             Button(
-                                onClick = { onPick(location) }, enabled = state.error == null,
+                                onClick = { onPick(location) }, enabled = state.error == null && !inVault,
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("选择此文件夹") }
                         }
@@ -337,7 +349,10 @@ private fun TargetPickerList(
             modifier = Modifier.verticalScroll(rememberScrollState()),
         )
         else -> Column(Modifier.verticalScroll(rememberScrollState())) {
-            state.folders.forEach { SettingsRow(YunxiaIcons.Folder, it.name, { onOpen(it.location) }) }
+            state.folders.forEach {
+                if (it.encrypted) LockedFolderRow(it.name, BACKUP_VAULT_REASON)
+                else SettingsRow(YunxiaIcons.Folder, it.name, { onOpen(it.location) })
+            }
             if (state.hasMore) TextButton(
                 onClick = onLoadMore, enabled = !state.loadingMore,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -346,3 +361,19 @@ private fun TargetPickerList(
     }
 }
 
+
+/** A folder that cannot be chosen: dimmed, with the reason underneath. */
+@Composable
+private fun LockedFolderRow(name: String, reason: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 24.dp, vertical = 8.dp).alpha(.6f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(YunxiaIcons.Lock, null, tint = MaterialTheme.colorScheme.onSurface)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText)
+        }
+    }
+}

@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import app.yunxia.core.data.BackupConfig
 import app.yunxia.core.data.BackupLayout
 import app.yunxia.core.data.BackupState
+import app.yunxia.core.data.Location
 import app.yunxia.core.data.BackupStatus
 import app.yunxia.core.data.MediaAlbum
 import app.yunxia.core.designsystem.format.formatBytes
@@ -233,3 +234,13 @@ internal fun existingScopeLabel(count: Int, bytes: Long): String =
     "同时备份已有的 ${formatCount(count.toLong())} 张（${formatBytes(bytes)}）"
 
 internal const val NewOnlyLabel = "只备份之后的新照片"
+
+// ---------- Encrypted vaults (0.7) ----------
+
+internal const val BACKUP_VAULT_REASON = "相册备份暂不支持保险箱，后续版本支持"
+
+/** True when [location] of [accountId] lies in a known vault (vaults are known for the active account only). */
+internal fun locationInVault(
+    vaults: List<app.yunxia.core.data.Vault>, activeAccountId: String?, accountId: String?, location: Location?,
+): Boolean = location != null && accountId != null && accountId == activeAccountId &&
+    vaults.any { it.root.bucket == location.bucket && location.prefix.startsWith(it.root.prefix) }

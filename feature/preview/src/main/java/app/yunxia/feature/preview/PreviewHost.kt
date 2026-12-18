@@ -145,6 +145,7 @@ internal fun PreviewHost(
                 onOpened = vm::opened,
                 onReading = vm::saveReading,
                 onAcceptVersion = vm::acceptVersion,
+                encrypted = state.current?.encrypted == true,
             ),
             modifier = Modifier.fillMaxSize(),
         )

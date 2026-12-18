@@ -62,6 +62,9 @@ import app.yunxia.feature.onboarding.WelcomeScreen
 import app.yunxia.feature.preview.PreviewScreen
 import app.yunxia.feature.backup.BackupScreen
 import app.yunxia.feature.security.SecurityCheckScreen
+import app.yunxia.feature.vault.VaultCreateScreen
+import app.yunxia.feature.vault.VaultOpenExistingScreen
+import app.yunxia.feature.vault.VaultSettingsScreen
 import app.yunxia.feature.settings.AccountsScreen
 import app.yunxia.feature.settings.HistoryScreen
 import app.yunxia.feature.settings.SettingsScreen
@@ -272,6 +275,7 @@ internal fun YunxiaRoot(
                                     onSecurityCheck = { nav.navigate(SecurityCheckRoute) },
                                     onQuickUpload = { nav.navigate(QuickUploadRoute) },
                                     onBackup = { nav.navigate(BackupRoute) },
+                                    onVaults = { nav.navigate(VaultSettingsRoute) },
                                 ),
                             )
                         }
@@ -320,6 +324,13 @@ internal fun YunxiaRoot(
                                     onUpload = { startUpload(it) },
                                     onAddAccount = { nav.navigate(AddAccountRoute()) },
                                     onManageAccounts = { nav.navigate(AccountsRoute) },
+                                    onCreateVault = { parent, existing ->
+                                        nav.navigate(
+                                            VaultCreateRoute(
+                                                parent.bucket.name, parent.bucket.region, parent.prefix, existing?.prefix,
+                                            ),
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -340,6 +351,16 @@ internal fun YunxiaRoot(
                                     onOpenPreview = { bucket, key -> nav.navigate(PreviewRoute(bucket.name, bucket.region, key)) },
                                     onShareLink = { bucket, key -> nav.navigate(ShareLinkRoute(bucket.name, bucket.region, key)) },
                                     onUpload = { startUpload(it) },
+                                    onCreateVault = { parent, existing ->
+                                        nav.navigate(
+                                            VaultCreateRoute(
+                                                parent.bucket.name, parent.bucket.region, parent.prefix, existing?.prefix,
+                                            ),
+                                        )
+                                    },
+                                    onOpenExistingVault = { folder ->
+                                        nav.navigate(VaultOpenExistingRoute(folder.bucket.name, folder.bucket.region, folder.prefix))
+                                    },
                                 )
                             }
                         }
@@ -374,6 +395,33 @@ internal fun YunxiaRoot(
                         }
                         composable<BackupRoute> {
                             BackupScreen(onBack = { nav.popBackStack() })
+                        }
+                        composable<VaultCreateRoute> { entry ->
+                            val route = entry.toRoute<VaultCreateRoute>()
+                            val bucket = BucketRef(route.bucket, route.region)
+                            VaultCreateScreen(
+                                parent = Location(bucket, route.parentPrefix),
+                                existingFolder = route.existingPrefix?.let { Location(bucket, it) },
+                                onBack = { nav.popBackStack() },
+                                onCreated = { vault ->
+                                    nav.popBackStack()
+                                    nav.navigateToFolder(vault.root)
+                                },
+                            )
+                        }
+                        composable<VaultOpenExistingRoute> { entry ->
+                            val route = entry.toRoute<VaultOpenExistingRoute>()
+                            VaultOpenExistingScreen(
+                                folder = Location(BucketRef(route.bucket, route.region), route.prefix),
+                                onBack = { nav.popBackStack() },
+                                onOpened = { vault ->
+                                    nav.popBackStack()
+                                    nav.navigateToFolder(vault.root)
+                                },
+                            )
+                        }
+                        composable<VaultSettingsRoute> {
+                            VaultSettingsScreen(onBack = { nav.popBackStack() })
                         }
                         composable<AccountsRoute> {
                             AccountsScreen(

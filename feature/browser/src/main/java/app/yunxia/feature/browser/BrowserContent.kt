@@ -93,6 +93,7 @@ import app.yunxia.core.designsystem.component.YxAction
 import app.yunxia.core.designsystem.format.formatBytes
 import app.yunxia.core.designsystem.icon.YunxiaIcons
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.feature.vault.VaultUnlockPanel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -146,6 +147,13 @@ class BrowserActions(
     val onOpenFavoriteFile: (String) -> Unit = {},
     val onPauseResume: (TransferTask) -> Unit = {},
     val onOpenRamConsole: () -> Unit = {},
+    /** 新建加密保险箱 in the 添加 menu; null hides the entry. */
+    val onCreateVault: (() -> Unit)? = null,
+    /** 设为加密保险箱 on an (empty) ordinary folder; null hides the entry. */
+    val onMakeVault: ((FileItem.Folder) -> Unit)? = null,
+    /** 作为加密文件夹打开 for an rclone crypt folder; null hides the entry. */
+    val onOpenExistingVault: ((FileItem.Folder) -> Unit)? = null,
+    val onLockVault: (vaultId: String) -> Unit = {},
 )
 
 private fun defaultOrder(field: SortField) = SortOrder(field, ascending = field == SortField.Name)
@@ -238,7 +246,14 @@ internal fun BrowserContent(
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
-                if (!state.searchActive && !state.selectionMode) FilterBar(state, actions, showHome, showingFavorites) {
+                if (!state.searchActive) vaultStrip(state.vault)?.let { VaultStripBar(it, actions) }
+                if (!state.searchActive && state.lockedVault == null) undecryptableNotice(state.undecryptableCount)?.let {
+                    InfoBanner(
+                        icon = YunxiaIcons.Info, text = it, tone = app.yunxia.core.designsystem.component.BadgeTone.Neutral,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                if (!state.searchActive && !state.selectionMode && state.lockedVault == null) FilterBar(state, actions, showHome, showingFavorites) {
                     shortcuts = it
                     collapsed = 0f
                 }
@@ -307,6 +322,16 @@ private fun BrowserBody(
     val thumbs = if (state.showThumbnails) thumbnails else null
     val showSkeleton = state.initialLoading
     when {
+        state.lockedVault != null -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+            // The view model reloads by itself when the vault unlocks; refreshing here too would list twice.
+            val locked = state.lockedVault
+            VaultUnlockPanel(
+                locked, onUnlocked = {}, onForgotten = actions.onBack,
+                onOpenExisting = actions.onOpenExistingVault?.let { open ->
+                    { open(FileItem.Folder(locked.root.displayName, locked.root, encrypted = true)) }
+                },
+            )
+        }
         showSkeleton -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SkeletonRow(count = 9) }
         state.isFavorite && state.missingFolder && state.items.isEmpty() -> ScrollableCenter {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -325,7 +350,7 @@ private fun BrowserBody(
                 codeBlock = e.suggestedPolicy,
                 primaryAction = YxAction("重试") { actions.onRefresh() },
                 secondaryAction = if (e.kind == ErrorKind.AccessDenied) YxAction("打开 RAM 控制台") { actions.onOpenRamConsole() } else null,
-                icon = if (e.kind == ErrorKind.AccessDenied) YunxiaIcons.Lock else YunxiaIcons.Warning,
+                icon = if (e.kind == ErrorKind.AccessDenied || e.kind == ErrorKind.VaultLocked) YunxiaIcons.Lock else YunxiaIcons.Warning,
             )
         }
         state.items.isEmpty() && state.uploads.isEmpty() && state.hasMore -> ScrollableCenter {
@@ -415,12 +440,16 @@ private fun FileList(
                     favorite = item.location in state.favoriteLocations,
                     onFavorite = { actions.onToggleFavorite(item.location) },
                     actions = actions,
+                    vaultRoot = item.location in state.vaultRoots,
+                    vaultMenu = !state.searchActive && !state.pickingShare && state.vault == null,
+                    plain = !state.searchActive && isPlainInVault(item, state.vault),
                     subtitle = if (state.searchActive) item.location.prefix.removePrefix(state.searchLocation.prefix).trimEnd('/').substringBeforeLast('/', "").takeIf { it.isNotEmpty() } else null,
                 )
                 is FileItem.File -> FileRow(
                     file = item, thumbnails = thumbnails, thumbPx = thumbPx,
                     selected = selected, selectionMode = state.selectionMode,
                     onClick = click, onMore = { actions.onOpenDetail(item) },
+                    plain = !state.searchActive && isPlainInVault(item, state.vault),
                     parentPath = if (state.searchActive) item.key.removePrefix(state.searchLocation.prefix).substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let { "$it/" } else null,
                 )
             }
@@ -482,6 +511,9 @@ private fun FileGrid(
                 GridCell(
                     actions = actions, favorite = item is FileItem.Folder && item.location in state.favoriteLocations,
                     item = item, thumbnails = thumbnails, thumbPx = thumbPx,
+                    vaultRoot = item is FileItem.Folder && item.location in state.vaultRoots,
+                    vaultMenu = !state.searchActive && !state.pickingShare && state.vault == null,
+                    plain = !state.searchActive && isPlainInVault(item, state.vault),
                     selected = key in state.selection, selectionMode = state.selectionMode,
                     onClick = {
                         if (!dragState.suppressClicks) {
@@ -538,8 +570,8 @@ private fun NormalTopBar(state: BrowserUiState, actions: BrowserActions) {
         },
         actions = {
             IconButton(onClick = { actions.onSearch() }) { Icon(YunxiaIcons.Search, "在文件夹内搜索") }
-            if (state.pickingShare) return@TopAppBar
-            AddMenu(actions)
+            if (state.pickingShare || state.lockedVault != null) return@TopAppBar
+            AddMenu(actions, createVault = canCreateVaultHere(state.vault != null, state.searchActive, state.pickingShare))
             Box {
                 IconButton(onClick = { menu = true }) { Icon(YunxiaIcons.More, "更多") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -687,10 +719,17 @@ private fun SelectionActionBar(state: BrowserUiState, actions: BrowserActions) {
     val hasFile = selected.any { it is FileItem.File }
     val onlyFiles = selected.isNotEmpty() && selected.all { it is FileItem.File }
     val singleFolder = selected.singleOrNull() as? FileItem.Folder
+    val links = linkAvailability(selected)
+    val blocked = linkBlockedReason(links, mixed = selected.any { !it.isEncrypted() })
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-        Row(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(64.dp).fillMaxWidth()) {
+      Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+        if (blocked != null) Text(
+            blocked, style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+        )
+        Row(Modifier.height(64.dp).fillMaxWidth()) {
             BarAction(YunxiaIcons.Download, "下载", enabled = hasFile, onClick = actions.onDownloadSelection, modifier = Modifier.weight(1f))
-            BarAction(YunxiaIcons.Link, if (LocalDensity.current.fontScale > 1.18f) "链接" else "复制链接", enabled = hasFile, onClick = actions.onCopyLinksSelection, modifier = Modifier.weight(1f))
+            BarAction(YunxiaIcons.Link, if (LocalDensity.current.fontScale > 1.18f) "链接" else "复制链接", enabled = links == LinkAvailability.Available, onClick = actions.onCopyLinksSelection, modifier = Modifier.weight(1f))
             BarAction(YunxiaIcons.FolderMove, "移动到", enabled = !state.busy, onClick = { actions.onPickSelection(true) }, modifier = Modifier.weight(1f))
             BarAction(YunxiaIcons.Trash, "删除", enabled = true, tint = MaterialTheme.colorScheme.error, onClick = actions.onDeleteSelection, modifier = Modifier.weight(1f))
             Box(Modifier.weight(1f)) {
@@ -716,10 +755,41 @@ private fun SelectionActionBar(state: BrowserUiState, actions: BrowserActions) {
                             leadingIcon = { Icon(YunxiaIcons.Star, null) },
                             onClick = { more = false; actions.onToggleFavorite(singleFolder.location) },
                         )
+                        if (canConvertToVault(singleFolder, state.searchActive || state.vault != null, state.pickingShare)) {
+                            actions.onMakeVault?.let { make ->
+                                DropdownMenuItem(
+                                    text = { Text("设为加密保险箱") },
+                                    leadingIcon = { Icon(YunxiaIcons.Lock, null) },
+                                    onClick = { more = false; make(singleFolder) },
+                                )
+                            }
+                            actions.onOpenExistingVault?.let { open ->
+                                DropdownMenuItem(
+                                    text = { Text("作为加密文件夹打开") },
+                                    leadingIcon = { Icon(YunxiaIcons.Lock, null) },
+                                    onClick = { more = false; open(singleFolder) },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+      }
+    }
+}
+
+/** 「已加密 · 已解锁」 strip with a 锁定 action, shown on top of an unlocked vault's contents. */
+@Composable
+private fun VaultStripBar(strip: VaultStrip, actions: BrowserActions) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(YunxiaIcons.Lock, null, Modifier.padding(start = 8.dp).size(16.dp), tint = YunxiaTheme.colors.mutedText)
+        Text(strip.title, style = MaterialTheme.typography.bodyMedium, color = YunxiaTheme.colors.mutedText, modifier = Modifier.weight(1f))
+        TextButton(onClick = { actions.onLockVault(strip.vaultId) }) { Text(strip.actionLabel) }
     }
 }
 

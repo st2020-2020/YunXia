@@ -96,6 +96,7 @@ dependencies {
     implementation(project(":feature:settings"))
     implementation(project(":feature:security"))
     implementation(project(":feature:backup"))
+    implementation(project(":feature:vault"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

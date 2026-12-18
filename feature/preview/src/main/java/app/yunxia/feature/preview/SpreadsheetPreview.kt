@@ -147,7 +147,7 @@ internal fun SpreadsheetPane(book: Workbook, state: PreviewUiState, cb: PreviewC
                             CellStrip(active, cell, onExpand = { dialog = SheetDialog.Value }, onClose = { position.selected = null })
                         }
                     }
-                    if (sheet?.partial == true) PartialNotice(sheet.cells.size, cb.onOpenExternal)
+                    if (sheet?.partial == true) PartialNotice(sheet.cells.size, cb.onOpenExternal.takeIf { !cb.encrypted })
                     SheetControls(book, current, position, grid, ::choose) { dialog = SheetDialog.List }
                 }
             },
@@ -158,7 +158,7 @@ internal fun SpreadsheetPane(book: Workbook, state: PreviewUiState, cb: PreviewC
                     is SheetLoad.Failed -> ErrorPanel(
                         "无法读取这张工作表", result.message, Modifier.align(Alignment.Center), YunxiaIcons.Spreadsheet,
                         primaryAction = YxAction("重新加载", cb.onRetryContent),
-                        secondaryAction = YxAction("用其他应用打开", cb.onOpenExternal),
+                        secondaryAction = if (cb.encrypted) null else YxAction("用其他应用打开", cb.onOpenExternal),
                     )
                     is SheetLoad.Loaded -> SheetBody(result.sheet, position) { grid = it }
                 }
@@ -331,13 +331,13 @@ private fun CellStrip(at: Address, cell: Cell, onExpand: () -> Unit, onClose: ()
 }
 
 @Composable
-private fun PartialNotice(count: Int, onOpen: () -> Unit) {
+private fun PartialNotice(count: Int, onOpen: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("仅预览前 $count 个非空单元格", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        TextButton(onOpen) { Text("外部打开") }
+        if (onOpen != null) TextButton(onOpen) { Text("外部打开") }
     }
 }
 

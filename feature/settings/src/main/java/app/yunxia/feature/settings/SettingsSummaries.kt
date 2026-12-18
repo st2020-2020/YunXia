@@ -6,6 +6,7 @@ import app.yunxia.core.data.BackupStatus
 import app.yunxia.core.data.QuickUploadSettings
 import app.yunxia.core.data.RiskLevel
 import app.yunxia.core.data.SecurityReport
+import app.yunxia.core.data.Vault
 import app.yunxia.core.designsystem.format.formatShortDate
 import java.time.Instant
 import java.time.ZoneId
@@ -79,4 +80,11 @@ private fun lastTimeLabel(thenMillis: Long, nowMillis: Long, zone: ZoneId): Stri
     val then = Instant.ofEpochMilli(thenMillis).atZone(zone)
     val today = then.toLocalDate() == Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     return if (today) TimeOnly.format(then) else formatShortDate(thenMillis, nowMillis, zone)
+}
+
+/** Subtitle of 加密保险箱: 「未创建」 / 「2 个 · 全部已锁定」 / 「2 个 · 1 个已解锁」. */
+internal fun vaultsSubtitle(vaults: List<Vault>): String {
+    if (vaults.isEmpty()) return "未创建"
+    val unlocked = vaults.count { it.unlocked }
+    return "${vaults.size} 个 · " + if (unlocked == 0) "全部已锁定" else "$unlocked 个已解锁"
 }

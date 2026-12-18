@@ -15,8 +15,11 @@ fun BucketsScreen(
     onManageAccounts: () -> Unit,
     onSearch: (Location) -> Unit,
     chooseSpace: Boolean = false,
+    /** 新建加密保险箱 in the 添加 menu of a bucket's root (0.7); hidden while null. */
+    onCreateVault: ((parent: Location, existingFolder: Location?) -> Unit)? = null,
 ) {
-    BucketsRoute(onOpenLocation, onAddAccount, onManageAccounts, onOpenPreview, onShareLink, onUpload, onSearch, chooseSpace)
+    BucketsRoute(onOpenLocation, onAddAccount, onManageAccounts, onOpenPreview, onShareLink, onUpload, onSearch, chooseSpace,
+        onCreateVault)
 }
 
 /**
@@ -35,9 +38,14 @@ fun BrowserScreen(
     searchMode: Boolean = false,
     pickingShare: Boolean = false,
     onManageHistory: () -> Unit = {},
+    /** 新建加密保险箱: a new vault folder under [parent], or turn the empty [existingFolder] into one (0.7). */
+    onCreateVault: (parent: Location, existingFolder: Location?) -> Unit = { _, _ -> },
+    /** 作为加密文件夹打开: an rclone crypt folder without the vault marker (0.7). */
+    onOpenExistingVault: (folder: Location) -> Unit = {},
 ) {
     BrowserRoute(location, onNavigate, onBack, onOpenPreview, onShareLink, onUpload, onSearch,
-        searchMode = searchMode, pickingShare = pickingShare, onManageHistory = onManageHistory)
+        searchMode = searchMode, pickingShare = pickingShare, onManageHistory = onManageHistory,
+        onCreateVault = onCreateVault, onOpenExistingVault = onOpenExistingVault)
 }
 
 /**

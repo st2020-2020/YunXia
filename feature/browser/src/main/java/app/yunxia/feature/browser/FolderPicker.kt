@@ -53,6 +53,8 @@ import app.yunxia.core.data.LocalDataGraph
 import app.yunxia.core.data.Location
 import app.yunxia.core.data.ObjectRepository
 import app.yunxia.core.data.UiError
+import app.yunxia.core.data.Vault
+import app.yunxia.core.data.VaultRepository
 import app.yunxia.core.designsystem.component.Breadcrumbs
 import app.yunxia.core.designsystem.component.EmptyState
 import app.yunxia.core.designsystem.component.ErrorPanel
@@ -61,6 +63,7 @@ import app.yunxia.core.designsystem.component.SkeletonRow
 import app.yunxia.core.designsystem.component.YxAction
 import app.yunxia.core.designsystem.icon.YunxiaIcons
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.feature.vault.VaultUnlockPanel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -82,6 +85,9 @@ data class PickerUiState(
     val error: UiError? = null,
     val newFolderOpen: Boolean = false,
     val message: String? = null,
+    /** Non-null when [location] is inside a locked vault: nothing can be listed or picked until it is unlocked. */
+    val lockedVault: Vault? = null,
+    val vaultRoots: Set<Location> = emptySet(),
 )
 
 class FolderPickerViewModel(
@@ -89,6 +95,7 @@ class FolderPickerViewModel(
     private val objects: ObjectRepository,
     private val bucketRepo: BucketRepository,
     private val uploadAccountId: String? = null,
+    vaults: VaultRepository? = null,
 ) : ViewModel() {
 
     private data class Local(
@@ -101,6 +108,8 @@ class FolderPickerViewModel(
         val error: UiError? = null,
         val newFolderOpen: Boolean = false,
         val message: String? = null,
+        val lockedVault: Vault? = null,
+        val vaultRoots: Set<Location> = emptySet(),
     )
 
     private val local = MutableStateFlow(Local(initial))
@@ -116,10 +125,24 @@ class FolderPickerViewModel(
             folders = l.folders, hasMore = l.token != null, loading = l.loading, loadingMore = l.loadingMore,
             error = if (l.location == null && uploadAccountId == null && b.isEmpty()) bucketError ?: l.error else l.error,
             newFolderOpen = l.newFolderOpen, message = l.message,
+            lockedVault = l.lockedVault, vaultRoots = l.vaultRoots,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PickerUiState(location = initial))
 
     init {
+        if (vaults != null) viewModelScope.launch {
+            vaults.vaults.collect { list ->
+                val here = local.value.location
+                val vault = here?.let { vaultContaining(list, it) }
+                val wasLocked = local.value.lockedVault != null
+                local.update {
+                    it.copy(vaultRoots = list.map { v -> v.root }.toSet(),
+                        lockedVault = vault?.takeIf { v -> !v.unlocked } ?: it.lockedVault.takeIf { vault == null })
+                }
+                // Unlocked from the panel: list the folder now.
+                if (here != null && wasLocked && vault?.unlocked == true) load(here)
+            }
+        }
         if (initial != null) load(initial)
         else if (uploadAccountId != null || (bucketRepo.buckets.value.isEmpty() && !bucketRepo.loading.value)) loadSpaces()
     }
@@ -163,7 +186,7 @@ class FolderPickerViewModel(
     private fun load(location: Location) {
         val gen = ++generation
         viewModelScope.launch {
-            local.update { it.copy(loading = true, error = null, folders = emptyList(), token = null) }
+            local.update { it.copy(loading = true, error = null, folders = emptyList(), token = null, lockedVault = null) }
             try {
                 var page = pageAt(location)
                 var folders = page.items.filterIsInstance<FileItem.Folder>()
@@ -173,7 +196,9 @@ class FolderPickerViewModel(
                     page = pageAt(location, page.nextToken)
                     folders = page.items.filterIsInstance<FileItem.Folder>()
                 }
-                if (gen == generation) local.update { it.copy(folders = folders, token = page.nextToken, loading = false) }
+                if (gen == generation) local.update {
+                    it.copy(folders = folders, token = page.nextToken, loading = false, lockedVault = page.lockedVault)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -201,7 +226,7 @@ class FolderPickerViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (gen == generation) local.update { it.copy(loadingMore = false, message = e.toUi().title) }
+                if (gen == generation) local.update { it.copy(loadingMore = false, message = userMessage(e.toUi())) }
             }
         }
     }
@@ -219,7 +244,7 @@ class FolderPickerViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                local.update { it.copy(message = e.toUi().title) }
+                local.update { it.copy(message = userMessage(e.toUi())) }
             }
         }
     }
@@ -240,7 +265,7 @@ internal fun FolderPickerRoute(
 ) {
     val graph = LocalDataGraph.current
     val vm: FolderPickerViewModel = viewModel(viewModelStoreOwner = rememberViewModelStoreOwner()) {
-        FolderPickerViewModel(initial, graph.objects, graph.buckets, uploadAccountId)
+        FolderPickerViewModel(initial, graph.objects, graph.buckets, uploadAccountId, graph.vaults)
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     FolderPickerContent(
@@ -315,7 +340,7 @@ internal fun FolderPickerContent(
                                         Text("新建文件夹", Modifier.padding(start = 8.dp))
                                     }
                                 }
-                                Button(onClick = { loc?.let(onPick) }, enabled = loc != null && (!(searchOnly || readOnly) || state.error == null),
+                                Button(onClick = { loc?.let(onPick) }, enabled = loc != null && state.lockedVault == null && (!(searchOnly || readOnly) || state.error == null),
                                     modifier = Modifier.weight(1f)) {
                                     Text(if (searchOnly) "在此目录搜索" else "选择此文件夹")
                                 }
@@ -387,6 +412,8 @@ private fun PickerList(
     )
     when {
         state.loading -> SkeletonRow(count = 5)
+        // Unlocking reloads through the view model's vault observer; after 「忘记」 leave the vault's folder.
+        state.lockedVault != null -> LockedVaultNotice(state.lockedVault, readOnly) { onOpen(state.location?.parent) }
         state.error != null -> ErrorPanel(
             title = state.error.title, message = state.error.message, code = state.error.code,
             requestId = state.error.requestId, icon = YunxiaIcons.Warning,
@@ -401,9 +428,34 @@ private fun PickerList(
         )
         else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
             items(state.folders, key = { it.location.prefix }) { f ->
-                FolderRow(f, selected = false, selectionMode = false, onClick = { onOpen(f.location) })
+                FolderRow(f, selected = false, selectionMode = false, onClick = { onOpen(f.location) },
+                    vaultRoot = f.location in state.vaultRoots)
             }
             if (state.hasMore || state.loadingMore) item(key = "footer") { LoadingFooter(state.loadingMore, onLoadMore) }
+        }
+    }
+}
+
+/** Compact 「已锁定」 state: unlock right here, or (another account's upload target) a hint. */
+@Composable
+private fun LockedVaultNotice(vault: Vault, readOnly: Boolean, onForgotten: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+        Row(
+            Modifier.padding(top = 24.dp, bottom = 8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(YunxiaIcons.Lock, null, Modifier.size(18.dp), tint = YunxiaTheme.colors.mutedText)
+            Text("已锁定", style = MaterialTheme.typography.titleMedium)
+        }
+        if (readOnly) {
+            Text(
+                "「${vault.root.displayName}」是加密保险箱，需要先在云匣中切换到对应账号并解锁，才能选择里面的位置。",
+                style = MaterialTheme.typography.bodyMedium, color = YunxiaTheme.colors.mutedText,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        } else {
+            VaultUnlockPanel(vault, onUnlocked = {}, onForgotten = onForgotten)
         }
     }
 }

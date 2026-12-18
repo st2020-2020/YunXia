@@ -143,6 +143,10 @@ internal fun SettingsContent(
                     )
                 }
             }
+            SettingsRow(
+                YunxiaIcons.Lock, "加密保险箱", shortcuts.onVaults,
+                subtitle = vaultsSubtitle(state.vaults),
+            )
             val bioUnavailable = biometricUnavailableReason != null
             SwitchRow(
                 icon = YunxiaIcons.Fingerprint,

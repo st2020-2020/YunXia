@@ -47,8 +47,47 @@ internal class PreviewViewModel(
     private var lastOpened: String? = null
     private var lastSaved: ReadingProgress? = null
 
+    /** Id of the vault holding this file, captured while it is known; null for ordinary files. */
+    private val vaultId: String? = graph.vaults.vaultOf(bucket, key)?.id
+
+    /** Decrypted copies this screen created (files or folders). Removed on close and on lock. */
+    private val vaultTemp = java.util.Collections.synchronizedList(ArrayList<File>())
+
     init {
+        if (vaultId != null) {
+            sweepStaleVaultCache()
+            viewModelScope.launch {
+                graph.vaults.lockEvents.collect { id -> if (id == vaultId && showsVaultContent(_state.value)) closeBecauseLocked() }
+            }
+        }
         load()
+    }
+
+    /** The vault locked while this preview is open: drop every decrypted byte and leave. */
+    private fun closeBecauseLocked() {
+        contentJob?.cancel()
+        deleteVaultTemp()
+        _state.update {
+            PreviewUiState(
+                phase = PreviewPhase.Failed,
+                error = UiError(ErrorKind.VaultLocked, "保险箱已锁定", "解锁保险箱后才能查看里面的文件。"),
+                returnToBrowser = true,
+            )
+        }
+    }
+
+    private fun deleteVaultTemp() {
+        synchronized(vaultTemp) { vaultTemp.forEach { it.deleteRecursively() }; vaultTemp.clear() }
+    }
+
+    /** A process kill can skip onCleared; remove copies older than an hour left by earlier runs. */
+    private fun sweepStaleVaultCache() {
+        val cutoff = System.currentTimeMillis() - 3_600_000L
+        File(cacheDir, VAULT_CACHE_DIR).listFiles()?.forEach { if (it.lastModified() < cutoff) it.deleteRecursively() }
+    }
+
+    override fun onCleared() {
+        deleteVaultTemp()
     }
 
     fun retry() {
@@ -186,9 +225,16 @@ internal class PreviewViewModel(
             return
         }
         val name = previewCacheName(accountId, file)
-        val target = if (spreadsheet) File(cacheDir, "preview-open/$name/document.xlsx")
-        else File(cacheDir, "preview-pdf/$name.pdf")
-        val cached = !file.eTag.isNullOrBlank() && target.isFile && target.length() > 0 && target.length() == file.size
+        val encrypted = file.encrypted
+        val target = when {
+            encrypted && spreadsheet -> File(cacheDir, "$VAULT_CACHE_DIR/$name/document.xlsx")
+            encrypted -> File(cacheDir, "$VAULT_CACHE_DIR/$name.pdf")
+            spreadsheet -> File(cacheDir, "preview-open/$name/document.xlsx")
+            else -> File(cacheDir, "preview-pdf/$name.pdf")
+        }
+        // Decrypted content is never kept for a later visit: always fetch and decrypt again.
+        if (encrypted) vaultTemp += if (spreadsheet) checkNotNull(target.parentFile) else target
+        val cached = !encrypted && !file.eTag.isNullOrBlank() && target.isFile && target.length() > 0 && target.length() == file.size
         if (!cached) {
             _state.update { it.copy(content = ContentState.DocumentDownloading(0, file.size)) }
             try {
@@ -245,6 +291,9 @@ internal class PreviewViewModel(
         try {
             if (conn.responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
                 throw AppException(UiError(ErrorKind.NotFound, "文件不存在", "文件可能已被移动或删除。"))
+            }
+            vaultErrorKindForHttp(conn.responseCode)?.let { kind ->
+                throw AppException(UiError(kind, vaultFailureText(kind)?.title ?: "无法读取", vaultFailureText(kind)?.message ?: ""))
             }
             if (conn.responseCode != HttpURLConnection.HTTP_OK) error("HTTP ${conn.responseCode}")
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: expected
@@ -449,6 +498,11 @@ internal class PreviewViewModel(
         val s = _state.value
         val file = s.current ?: return
         if (s.busy) return
+        // Decrypted content is not handed to other apps from the preview; 下载 saves it deliberately.
+        if (file.encrypted) {
+            _state.update { it.copy(message = "加密文件不能直接用其他应用打开，请先下载解密后的文件") }
+            return
+        }
         val document = when (val content = s.content) {
             is ContentState.PdfReady -> File(content.path)
             is ContentState.WorkbookReady -> content.book.file

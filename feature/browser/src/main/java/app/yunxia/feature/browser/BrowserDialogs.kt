@@ -287,7 +287,7 @@ internal fun DetailSheet(detail: DetailState, thumbnails: ThumbnailSource?, acti
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
             HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = YunxiaTheme.colors.divider)
             SheetRow(YunxiaIcons.Eye, "预览") { actions.onCloseDetail(); actions.onOpenPreview(file) }
-            SheetRow(YunxiaIcons.Share, "分享链接") { actions.onCloseDetail(); actions.onShareLink(file) }
+            if (!file.encrypted) SheetRow(YunxiaIcons.Share, "分享链接") { actions.onCloseDetail(); actions.onShareLink(file) }
             SheetRow(YunxiaIcons.Star, if (favorite) "移出常用" else "加入常用") {
                 actions.onCloseDetail()
                 actions.onToggleFileFavorite(file.key)
@@ -301,23 +301,29 @@ internal fun DetailSheet(detail: DetailState, thumbnails: ThumbnailSource?, acti
             HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = YunxiaTheme.colors.divider)
             SheetRow(YunxiaIcons.Download, "下载") { actions.onCloseDetail(); actions.onDownload(file) }
             SheetRow(YunxiaIcons.Copy, "复制到") { actions.onPick(false, listOf(file)) }
-            SheetRow(YunxiaIcons.Link, "复制路径") { actions.onCloseDetail(); actions.onCopyPath(file) }
+            if (!file.encrypted) SheetRow(YunxiaIcons.Link, "复制路径") { actions.onCloseDetail(); actions.onCopyPath(file) }
+            else Text(
+                "加密文件没有可分享的链接：别人打开链接只能得到密文。",
+                style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
             SheetRow(YunxiaIcons.Trash, "删除") { actions.onDelete(listOf(file)) }
             SheetRow(YunxiaIcons.Info, if (attributes) "收起属性" else "查看属性") { attributes = !attributes }
             if (!attributes) return@Column
             val path = "oss://${file.bucket.name}/${file.key}"
-            KeyValueRow("路径", path, mono = true, onCopy = { copy(path) })
+            if (file.encrypted) KeyValueRow("加密", "已加密（保险箱内的文件）")
+            KeyValueRow("路径", path, mono = true, onCopy = if (file.encrypted) null else { { copy(path) } })
             when {
                 d != null -> {
-                    KeyValueRow("访问权限", aclLabel(d.effectiveAcl))
-                    if (d.effectiveAcl == Acl.PublicRead || d.effectiveAcl == Acl.PublicReadWrite) {
+                    if (!file.encrypted) KeyValueRow("访问权限", aclLabel(d.effectiveAcl))
+                    if (!file.encrypted && (d.effectiveAcl == Acl.PublicRead || d.effectiveAcl == Acl.PublicReadWrite)) {
                         Text(
                             "任何人都可以不经签名直接访问这个文件，请确认里面没有敏感内容。",
                             style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.warning,
                             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp),
                         )
                     }
-                    d.publicUrl?.let { url -> KeyValueRow("公开地址", url, mono = true, onCopy = { copy(url) }) }
+                    d.publicUrl?.takeIf { !file.encrypted }?.let { url -> KeyValueRow("公开地址", url, mono = true, onCopy = { copy(url) }) }
                     KeyValueRow("存储类型", storageLabel(file.storageClass))
                     file.lastModifiedMillis?.let { KeyValueRow("修改时间", fullDateTime(it)) }
                     KeyValueRow("类型", d.contentType ?: fileKindLabel(file.name, null))

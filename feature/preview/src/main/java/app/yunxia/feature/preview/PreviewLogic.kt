@@ -1,5 +1,6 @@
 package app.yunxia.feature.preview
 
+import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.FileItem
 import app.yunxia.core.data.FileKind
 import app.yunxia.core.oss.StorageClass
@@ -128,3 +129,38 @@ internal fun formatClock(ms: Long): String {
     val s = total % 60
     return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s) else String.format(Locale.ROOT, "%d:%02d", m, s)
 }
+
+// ---------- Encrypted vault files (0.7) ----------
+
+/** Status codes of the in-process loopback server that serves decrypted vault content. */
+internal const val HTTP_VAULT_TAMPERED = 422
+internal const val HTTP_VAULT_LOCKED = 423
+
+/** Vault error carried by an HTTP status from the loopback server, or null for ordinary statuses. */
+internal fun vaultErrorKindForHttp(code: Int): ErrorKind? = when (code) {
+    HTTP_VAULT_TAMPERED -> ErrorKind.Tampered
+    HTTP_VAULT_LOCKED -> ErrorKind.VaultLocked
+    else -> null
+}
+
+/** What the failure screen says for a vault-related error. These errors cannot be fixed by retrying. */
+internal data class VaultFailureText(val title: String, val message: String)
+
+internal fun vaultFailureText(kind: ErrorKind?): VaultFailureText? = when (kind) {
+    ErrorKind.Tampered -> VaultFailureText(
+        "文件已损坏或被篡改",
+        "内容校验没有通过，已停止解密，不会显示任何内容。如果这个 Bucket 开启了版本控制，可以到历史版本中恢复较早的版本。",
+    )
+    ErrorKind.VaultLocked -> VaultFailureText("保险箱已锁定", "解锁保险箱后才能查看里面的文件。请返回，在文件夹里解锁。")
+    else -> null
+}
+
+/**
+ * The preview may be showing decrypted content of its vault: the opened file is encrypted (or not loaded yet), or
+ * the image pager holds an encrypted sibling (a gallery opened on a plain image can be swiped to encrypted ones).
+ */
+internal fun showsVaultContent(state: PreviewUiState): Boolean =
+    state.file?.encrypted != false || state.images.any { it.encrypted }
+
+/** Temp copies of decrypted content live only in the app-private cache, under this folder. */
+internal const val VAULT_CACHE_DIR = "preview-vault"
