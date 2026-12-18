@@ -33,6 +33,7 @@ include(
     ":app",
     ":core:designsystem",
     ":core:oss",
+    ":core:crypto",
     ":core:data",
     ":feature:onboarding",
     ":feature:browser",
