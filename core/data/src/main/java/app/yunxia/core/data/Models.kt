@@ -1,5 +1,6 @@
 package app.yunxia.core.data
 
+import app.yunxia.core.crypto.NameEncryption
 import app.yunxia.core.oss.Acl
 import app.yunxia.core.oss.BucketRef
 import app.yunxia.core.oss.BucketStat
@@ -108,7 +109,8 @@ enum class FileKind { Folder, Image, Video, Audio, Pdf, Text, Archive, Other, Sp
 sealed interface FileItem {
     val name: String
 
-    data class Folder(override val name: String, val location: Location) : FileItem
+    /** [encrypted]: a vault root or a folder inside a vault (0.7). [location] uses plaintext names. */
+    data class Folder(override val name: String, val location: Location, val encrypted: Boolean = false) : FileItem
 
     data class File(
         override val name: String,
@@ -119,6 +121,11 @@ sealed interface FileItem {
         val eTag: String?,
         val storageClass: StorageClass,
         val kind: FileKind,
+        /**
+         * Inside a vault (0.7): [name] and [key] are the decrypted plaintext path and [size] the plaintext
+         * size; the data layer maps them to the encrypted object. Links/sharing don't apply to such files.
+         */
+        val encrypted: Boolean = false,
     ) : FileItem
 }
 
@@ -127,6 +134,10 @@ data class FilePage(
     val nextToken: String?,
     /** True when a live listing included an explicit object for this otherwise empty folder. */
     val hasFolderMarker: Boolean = false,
+    /** Non-null when the location is inside a vault that is locked: [items] is empty, show the unlock UI. */
+    val lockedVault: Vault? = null,
+    /** Objects inside an unlocked vault whose names could not be decrypted (not shown in [items]). */
+    val undecryptableCount: Int = 0,
 )
 
 enum class SortField { Name, Modified, Size }
@@ -205,6 +216,8 @@ data class TransferTask(
     val keptBoth: Boolean = false,
     val uploadLinkFormat: LinkFormat? = null,
     val accountId: String? = null,
+    /** Encrypted on upload / decrypted on download (vault transfer, 0.7). */
+    val encrypted: Boolean = false,
 )
 
 data class UploadItem(val uri: String, val displayName: String, val size: Long, val mimeType: String?)
@@ -242,6 +255,10 @@ data class AppSettings(
     val sortOrder: SortOrder = SortOrder(),
     val gridColumns: Int = 3,
     val quickUpload: QuickUploadSettings = QuickUploadSettings(),
+    /** Vaults lock this many minutes after the app goes to the background; 0 = at once, -1 = never. */
+    val vaultAutoLockMinutes: Int = 5,
+    /** Delete locally generated vault thumbnails whenever a vault locks. */
+    val vaultClearThumbnailsOnLock: Boolean = true,
 )
 
 /** Default target and options for the "快传" share target, the screenshot tile and shortcuts. */
@@ -261,6 +278,14 @@ data class QuickUploadSettings(
 enum class ErrorKind {
     Network, AccessDenied, InvalidCredentials, CredentialsExpired, NotFound,
     ClockSkew, AlreadyExists, ArchiveNotRestored, Cancelled, Server, Unknown,
+    /** Vault (0.7): locked and its keys are not available on this device. */
+    VaultLocked,
+    /** Vault (0.7): the password (or password + salt) does not open this vault. */
+    WrongPassword,
+    /** Vault (0.7): authentication failed while decrypting — the object is corrupted or was tampered with. */
+    Tampered,
+    /** An action that cannot apply here, e.g. a share link to an encrypted file or moving across a vault boundary. */
+    NotSupported,
 }
 
 /** What the UI shows: what happened (title), why (message + code), and whether retry can help. */
@@ -414,3 +439,32 @@ data class BackupFailure(
 )
 
 data class BackupEstimate(val count: Int, val bytes: Long)
+
+// ---------- Encrypted vaults (0.7) ----------
+
+/**
+ * A folder whose contents are encrypted on the device (rclone crypt format). Everything under [root] is
+ * encrypted; [root] itself keeps its plaintext name and holds the `.yunxia-vault` marker object.
+ */
+data class Vault(
+    /** Stable id: same account + bucket + root always gives the same id. */
+    val id: String,
+    val accountId: String,
+    /** Plaintext location of the vault folder; prefix ends with "/". */
+    val root: Location,
+    val nameEncryption: NameEncryption,
+    val encryptDirectoryNames: Boolean,
+    /**
+     * Keys are kept on this device (wrapped by an Android Keystore key), so background transfers work
+     * while the vault is locked and unlocking needs only the device's biometric / screen lock.
+     */
+    val remembered: Boolean,
+    /** Browsing, previews and new transfers are allowed right now. */
+    val unlocked: Boolean,
+)
+
+data class VaultOptions(
+    val nameEncryption: NameEncryption = NameEncryption.Standard,
+    val encryptDirectoryNames: Boolean = true,
+    val remember: Boolean = true,
+)

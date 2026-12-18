@@ -4,6 +4,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker
 import app.yunxia.core.data.AppException
 import app.yunxia.core.data.BackupConfig
+import app.yunxia.core.data.Location
 import app.yunxia.core.data.UiError
 import app.yunxia.core.data.internal.account.AccountRepositoryImpl
 import app.yunxia.core.data.internal.backup.db.BackupItemDao
@@ -45,6 +46,7 @@ internal class BackupEngine(
     private val guard: TargetGuard,
     private val device: () -> DeviceConditions,
     private val onPermissions: (MediaPermissions) -> Unit,
+    private val inVault: suspend (accountId: String, location: Location) -> Boolean = { _, _ -> false },
 ) {
     // REPLACE may start the next worker before the cancelled one has unwound.
     private val runLock = Mutex()
@@ -61,6 +63,18 @@ internal class BackupEngine(
         val permissions = scanner.permissions().also(onPermissions)
         if (!permissions.canRead) return@withLock ListenableWorker.Result.success()
         val accountId = requireNotNull(config.accountId)
+        // A vault was set up at (or around) the target after backup was configured: not supported in 0.7.0.
+        val targetInVault = try {
+            inVault(accountId, requireNotNull(config.location))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false // e.g. offline: the uploads below fail and retry the same way
+        }
+        if (targetInVault) {
+            guard.record(config) { needsAttention(BackupRepositoryImpl.BACKUP_TO_VAULT, accountId) }
+            return@withLock ListenableWorker.Result.success()
+        }
         try {
             // Every media change anywhere wakes a run; most find nothing new. Only show the notification
             // (and ask for a foreground service) once there is something to upload.

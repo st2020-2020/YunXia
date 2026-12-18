@@ -1,5 +1,6 @@
 package app.yunxia.core.data.fake
 
+import app.yunxia.core.data.VaultRepository
 import app.yunxia.core.data.Account
 import app.yunxia.core.data.AccountInput
 import app.yunxia.core.data.AccountRepository
@@ -259,4 +260,5 @@ class FakeDataGraph(
     override val history: HistoryRepository = HistoryRepository(),
     override val security: SecurityRepository = FakeSecurityRepository(),
     override val backup: BackupRepository = FakeBackupRepository(),
+    override val vaults: VaultRepository = FakeVaultRepository(),
 ) : DataGraph

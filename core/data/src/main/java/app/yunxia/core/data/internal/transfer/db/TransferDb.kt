@@ -102,6 +102,10 @@ internal interface TransferDao {
     @Query("UPDATE transfers SET payloadJson = :payload WHERE id = :id AND status = 'Running'")
     suspend fun prepareCleanup(id: String, payload: String): Int
 
+    /** A running task learned more about itself (e.g. its target turned out to be inside a vault). */
+    @Query("UPDATE transfers SET payloadJson = :payload WHERE id = :id AND status = 'Running'")
+    suspend fun updateRunningPayload(id: String, payload: String): Int
+
     @Query(
         "UPDATE transfers SET payloadJson = :payload, status = 'Completed', errorJson = NULL, " +
             "finishedAtMillis = :now, bytesPerSecond = 0 WHERE id = :id AND status = 'Failed'",

@@ -8,7 +8,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.room.Room
 import androidx.work.ExistingWorkPolicy
+import app.yunxia.core.data.AppException
 import app.yunxia.core.data.BackupConfig
+import app.yunxia.core.data.Location
 import app.yunxia.core.data.BackupEstimate
 import app.yunxia.core.data.BackupFailure
 import app.yunxia.core.data.BackupRepository
@@ -18,6 +20,7 @@ import app.yunxia.core.data.MediaAlbum
 import app.yunxia.core.data.UiError
 import app.yunxia.core.data.internal.account.AccountRepositoryImpl
 import app.yunxia.core.data.internal.backup.db.BackupDatabase
+import app.yunxia.core.data.internal.error.VaultErrors
 import app.yunxia.core.data.internal.error.appError
 import app.yunxia.core.data.internal.store.AppJson
 import app.yunxia.core.data.internal.store.UiErrorDto
@@ -51,6 +54,8 @@ internal class BackupRepositoryImpl(
     private val context: Context,
     private val accounts: AccountRepositoryImpl,
     private val scope: CoroutineScope,
+    /** True when the location is inside an encrypted vault of that account (not a backup target in 0.7.0). */
+    private val inVault: suspend (accountId: String, location: Location) -> Boolean = { _, _ -> false },
 ) : BackupRepository {
 
     private val store = BackupStore(context)
@@ -72,6 +77,7 @@ internal class BackupRepositoryImpl(
         store, dao, scanner, index, accounts, notifier, checkpointRoot, guard,
         device = { device.state.value },
         onPermissions = { permissions.value = it },
+        inVault = inVault,
     )
 
     override val config: StateFlow<BackupConfig> = store.config
@@ -134,6 +140,10 @@ internal class BackupRepositoryImpl(
         }
         if (new == old) return@withLock
         val targetChanged = !BackupRules.sameTarget(old, new)
+        val location = new.location
+        if (targetChanged && accountId != null && location != null && inVault(accountId, location)) {
+            throw AppException(BACKUP_TO_VAULT)
+        }
         if (targetChanged) {
             // What is recorded as done refers to the old destination; HEAD dedupe re-confirms it at the new one.
             // A run on the old target may still be finishing an upload: the guard makes sure its result is
@@ -288,6 +298,11 @@ internal class BackupRepositoryImpl(
     } ?: UNKNOWN_FAILURE
 
     companion object {
+        val BACKUP_TO_VAULT = VaultErrors.notSupported(
+            "相册备份暂不支持保险箱",
+            "后续版本将支持把照片加密备份到保险箱。现在请选择保险箱以外的文件夹。",
+        )
+
         val ACCOUNT_REMOVED = UiError(
             kind = ErrorKind.NotFound,
             title = "备份目标账号已删除",

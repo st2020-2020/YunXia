@@ -27,6 +27,7 @@ ksp {
 
 dependencies {
     api(project(":core:oss"))
+    api(project(":core:crypto"))
     api(libs.kotlinx.coroutines.android)
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)

@@ -1,9 +1,11 @@
 package app.yunxia.core.data
 
+import app.yunxia.core.crypto.PasswordStrength
 import app.yunxia.core.oss.Acl
 import app.yunxia.core.oss.BucketRef
 import app.yunxia.core.oss.RefererConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -194,4 +196,71 @@ interface BackupRepository {
 
     /** Re-reads permission state, e.g. after the UI's permission request returns. */
     fun refreshPermissions()
+}
+
+/**
+ * Encrypted vaults (0.7). Vault contents are transparent to the rest of the app: [ObjectRepository] and
+ * [TransferRepository] take and return plaintext keys/names for files inside a vault and encrypt / decrypt
+ * on the device. While a vault is locked, listing it returns [FilePage.lockedVault] and previews fail
+ * with [ErrorKind.VaultLocked]; transfers keep working only when the vault is [Vault.remembered].
+ * Share links, quick upload and photo backup never target a vault ([ErrorKind.NotSupported]).
+ */
+interface VaultRepository {
+    /** Known vaults of the current account (created or discovered on this device), with lock state. */
+    val vaults: StateFlow<List<Vault>>
+
+    /** Emits a vault id each time that vault locks (manually, by auto-lock or by [forget]). */
+    val lockEvents: SharedFlow<String>
+
+    /** Known vault of the current account containing [location] (its root or anything below). */
+    fun vaultOf(location: Location): Vault?
+
+    /** Known vault of the current account containing the object [key] (plaintext key). */
+    fun vaultOf(bucket: BucketRef, key: String): Vault?
+
+    /**
+     * Turns the empty or missing folder [root] into a vault: derives keys, writes the marker and leaves
+     * the vault unlocked. Throws [AppException]: AlreadyExists when [root] has objects other than its own
+     * folder marker, NotSupported when [root] is inside another vault or the password is Weak.
+     */
+    suspend fun create(root: Location, password: String, options: VaultOptions): Vault
+
+    /** Throws [ErrorKind.WrongPassword]. [remember] stores the keys on this device (replacing any stored ones). */
+    suspend fun unlock(vaultId: String, password: String, remember: Boolean): Vault
+
+    /**
+     * Unlocks with the keys stored on this device. Call only after the UI's BiometricPrompt (biometric or
+     * device credential) succeeded. Throws [ErrorKind.VaultLocked] when no usable keys are stored (e.g. the
+     * Keystore key was invalidated); the UI then asks for the password.
+     */
+    suspend fun unlockRemembered(vaultId: String): Vault
+
+    fun lock(vaultId: String)
+    fun lockAll()
+
+    /** Removes the stored keys and the vault from this device's list. Nothing in the cloud changes. */
+    suspend fun forget(vaultId: String)
+
+    /**
+     * Opens an existing rclone crypt folder without a `.yunxia-vault` marker (deleted, or created by rclone)
+     * and writes the marker. Throws [ErrorKind.WrongPassword] when the first objects don't decrypt.
+     */
+    suspend fun openExisting(root: Location, password: String, salt: String, options: VaultOptions): Vault
+
+    /**
+     * Plain text for the recovery card: vault location, password, salt, name settings and the rclone
+     * configuration steps. Throws [ErrorKind.WrongPassword] when [password] doesn't open the vault.
+     */
+    suspend fun recoveryText(vaultId: String, password: String): String
+
+    fun generatePassword(): String
+    fun passwordStrength(password: String): PasswordStrength
+}
+
+/** URLs the data layer hands out for decrypted vault content are served by an in-process loopback server. */
+object VaultUrls {
+    const val HOST = "127.0.0.1"
+
+    /** Never write responses of such URLs to a disk cache: they are decrypted content. */
+    fun isDecrypted(url: String): Boolean = url.startsWith("http://$HOST:")
 }

@@ -7,9 +7,14 @@ import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
+import app.yunxia.core.crypto.ContentCipher
+import app.yunxia.core.crypto.CryptoException
+import app.yunxia.core.crypto.VaultKeys
+import app.yunxia.core.data.AppException
 import app.yunxia.core.data.ConflictPolicy
 import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.LinkFormatter
+import app.yunxia.core.data.Location
 import app.yunxia.core.data.TransferDirection
 import app.yunxia.core.data.TransferStatus
 import app.yunxia.core.data.UiError
@@ -21,6 +26,7 @@ import app.yunxia.core.data.internal.bucket.effectiveObjectAcl
 import app.yunxia.core.data.internal.bucket.isPublic
 import app.yunxia.core.data.internal.error.ErrorContext
 import app.yunxia.core.data.internal.error.ErrorMapper
+import app.yunxia.core.data.internal.error.VaultErrors
 import app.yunxia.core.data.internal.objects.PageCache
 import app.yunxia.core.data.internal.objects.parentPrefixOf
 import app.yunxia.core.data.internal.settings.SettingsRepositoryImpl
@@ -28,6 +34,10 @@ import app.yunxia.core.data.internal.store.AppJson
 import app.yunxia.core.data.internal.store.UiErrorDto
 import app.yunxia.core.data.internal.store.toDto
 import app.yunxia.core.data.internal.transfer.db.TransferEntity
+import app.yunxia.core.data.internal.vault.VaultDiscovery
+import app.yunxia.core.data.internal.vault.VaultManager
+import app.yunxia.core.data.internal.vault.VaultPaths
+import app.yunxia.core.data.internal.vault.VaultRecord
 import app.yunxia.core.oss.BucketRef
 import app.yunxia.core.oss.DownloadRequest
 import app.yunxia.core.oss.OssErrorKind
@@ -89,6 +99,8 @@ internal class TransferEngine(
     private val accounts: AccountRepositoryImpl,
     private val settings: SettingsRepositoryImpl,
     private val pageCache: PageCache,
+    private val vaults: VaultManager,
+    private val discovery: VaultDiscovery,
 ) {
     private val dao get() = repo.dao
 
@@ -215,7 +227,41 @@ internal class TransferEngine(
     // ---------- upload ----------
 
     private suspend fun upload(task: TransferEntity, gw: OssGateway) {
-        val payload = AppJson.decodeFromString(UploadPayload.serializer(), requireNotNull(task.payloadJson))
+        var payload = AppJson.decodeFromString(UploadPayload.serializer(), requireNotNull(task.payloadJson))
+        if (payload.vaultId == null) {
+            // Queued without a vault: the target may still be inside one this device didn't know (or couldn't check
+            // offline). Cheap: known vaults and folders without a marker are remembered. Network errors take the
+            // ordinary wait-for-network path.
+            val bucket = BucketRef(task.bucketName, task.bucketRegion)
+            val found = discovery.find(task.accountId, gw, Location(bucket, payload.targetPrefix))
+            when (uploadVaultDecision(found != null, payload.quick)) {
+                UploadVaultDecision.Plain -> Unit
+                UploadVaultDecision.RefuseQuick -> throw AppException(QUICK_UPLOAD_VAULT)
+                UploadVaultDecision.Encrypt -> {
+                    // Never a link to ciphertext; the stored payload makes the transfer list show the lock.
+                    payload = payload.copy(
+                        vaultId = found!!.id, objectPrefix = null,
+                        options = payload.options.toModel().copy(copyLinkFormat = null).toDto(),
+                    )
+                    dao.updateRunningPayload(task.id, AppJson.encodeToString(UploadPayload.serializer(), payload))
+                }
+            }
+        }
+        // Vault uploads (0.7) encrypt with the unlocked session's keys or the remembered ones.
+        val vault = payload.vaultId?.let { vaults.registry.get(it) ?: throw AppException(VaultErrors.forgotten()) }
+        val keys = vault?.let { vaults.transferKeys(it) ?: throw AppException(VaultErrors.lockedForTransfer()) }
+        try {
+            upload(task, gw, payload, vault?.let { VaultUpload(it, keys!!) })
+        } finally {
+            keys?.destroy()
+        }
+    }
+
+    private class VaultUpload(val record: VaultRecord, val keys: VaultKeys) {
+        val paths = VaultPaths(record.rootPrefix, VaultManager.cipherNames(record, keys))
+    }
+
+    private suspend fun upload(task: TransferEntity, gw: OssGateway, payload: UploadPayload, vault: VaultUpload?) {
         val options = payload.options.toModel()
         val bucket = BucketRef(task.bucketName, task.bucketRegion)
         val srcUri = requireNotNull(task.localUri).toUri()
@@ -239,9 +285,24 @@ internal class TransferEngine(
             }
         }
 
+        // Plaintext key → object key. Inside a vault the name is encrypted and the content was encrypted into a
+        // private temp file that survives pauses, so a resumed multipart upload sends exactly the same bytes.
+        val objectKeyOf: (String) -> String
+        var uploadType = contentType
+        if (vault != null) {
+            source = UploadSource.LocalFile(encryptedSource(task, source, vault.keys))
+            // Uploads into a vault are always encrypted, also inside a plain folder of it.
+            val prefix = payload.objectPrefix ?: vault.paths.objectKey(payload.targetPrefix)
+            objectKeyOf = { plainKey -> prefix + vault.paths.encryptedFileName(plainKey.removePrefix(payload.targetPrefix)) }
+            // The object's metadata must not reveal what the plaintext is.
+            uploadType = "application/octet-stream"
+        } else {
+            objectKeyOf = { it }
+        }
+
         var index = when (options.conflict) {
             ConflictPolicy.Overwrite -> 0
-            else -> firstFreeIndex(gw, bucket, payload.targetPrefix, baseName, options.conflict)
+            else -> firstFreeIndex(gw, bucket, baseName, options.conflict) { objectKeyOf(payload.targetPrefix + it) }
         }
         if (index < 0) return skip(task)
 
@@ -252,12 +313,13 @@ internal class TransferEngine(
         while (true) {
             finalName = UploadNaming.conflictName(baseName, index)
             finalKey = payload.targetPrefix + finalName
+            val objectKey = objectKeyOf(finalKey)
             dao.retarget(task.id, finalKey, finalName, contentType, sink.total)
             try {
                 tracked(task, sink) {
                     gw.upload(
                         UploadRequest(
-                            bucket = bucket, key = finalKey, source = source, contentType = contentType,
+                            bucket = bucket, key = objectKey, source = source, contentType = uploadType,
                             storageClass = options.storageClass,
                             forbidOverwrite = options.conflict != ConflictPolicy.Overwrite,
                             checkpointDir = checkpoint,
@@ -293,20 +355,67 @@ internal class TransferEngine(
 
         val format = options.copyLinkFormat
         // Quick uploads always produce a link, whichever account is current; the batch copies them together.
-        if (format != null && (payload.quick || accounts.session.value?.accountId == task.accountId)) {
+        // Never for vault uploads: the link would only lead to ciphertext.
+        if (vault == null && format != null && (payload.quick || accounts.session.value?.accountId == task.accountId)) {
             runCatching { copyLink(task, gw, bucket, finalKey, finalName, format, toClipboard = !payload.quick) }
         }
+    }
+
+    /**
+     * The rclone crypt ciphertext of [source] in an app-private temp file. Written to a ".tmp" sibling and renamed,
+     * so an existing file is always complete and is reused on resume (same nonce, same bytes as the checkpoint).
+     */
+    private suspend fun encryptedSource(task: TransferEntity, source: UploadSource, keys: VaultKeys): File =
+        withContext(Dispatchers.IO) {
+            val out = TransferRepositoryImpl.vaultUploadTemp(context, task.id)
+            if (out.exists()) {
+                // Reuse only ciphertext made with these keys: the vault may have been forgotten and set up again at the
+                // same place (same id, new password) while this task was paused. Otherwise start over with new bytes.
+                if (encryptedWith(out, keys)) return@withContext out
+                out.delete()
+                TransferRepositoryImpl.checkpointDir(context, task.id).deleteRecursively()
+            }
+            out.parentFile?.mkdirs()
+            val tmp = File(out.parentFile, out.name + ".tmp")
+            try {
+                val input = when (source) {
+                    is UploadSource.LocalFile -> source.file.inputStream()
+                    is UploadSource.ContentUri -> context.contentResolver.openInputStream(source.uri)
+                        ?: throw java.io.FileNotFoundException("cannot open source")
+                }
+                input.use { plain ->
+                    ContentCipher.encrypt(keys, plain).use { cipher ->
+                        tmp.outputStream().use { cipher.copyTo(it, 256 * 1024) }
+                    }
+                }
+                if (!tmp.renameTo(out)) throw java.io.IOException("cannot finish encrypted temp file")
+                out
+            } finally {
+                tmp.delete()
+            }
+        }
+
+    /** True when the first block of the rclone crypt file [file] authenticates with [keys] (or it has no block). */
+    private fun encryptedWith(file: File, keys: VaultKeys): Boolean = try {
+        file.inputStream().use { input ->
+            ContentCipher.decrypt(keys, input).use { it.read(ByteArray(ContentCipher.BLOCK_DATA_SIZE)) }
+        }
+        true
+    } catch (e: java.io.IOException) {
+        false
     }
 
     /**
      * Index n for "name (n).ext" that is free (0 = original name). With Skip, -1 when the name is taken.
      * When HEAD is not permitted, returns 0 and relies on forbid-overwrite at upload time.
      */
-    private suspend fun firstFreeIndex(gw: OssGateway, bucket: BucketRef, prefix: String, name: String, policy: ConflictPolicy): Int {
+    private suspend fun firstFreeIndex(
+        gw: OssGateway, bucket: BucketRef, name: String, policy: ConflictPolicy, objectKeyOf: (String) -> String,
+    ): Int {
         var n = 0
         while (n <= 999) {
             try {
-                gw.headObject(bucket, prefix + UploadNaming.conflictName(name, n))
+                gw.headObject(bucket, objectKeyOf(UploadNaming.conflictName(name, n)))
             } catch (e: OssException) {
                 return if (e.kind == OssErrorKind.NoSuchKey) n else 0
             }
@@ -355,17 +464,64 @@ internal class TransferEngine(
     // ---------- download ----------
 
     private suspend fun download(task: TransferEntity, gw: OssGateway) {
+        val vaultPayload = task.downloadPayload()
+        if (vaultPayload?.encrypted == true) return downloadFromVault(task, gw, vaultPayload)
         val bucket = BucketRef(task.bucketName, task.bucketRegion)
         val temp = TransferRepositoryImpl.downloadTemp(context, task.id)
         temp.parentFile?.mkdirs()
         val sink = ProgressSink(temp.length(), task.totalBytes)
         tracked(task, sink) {
-            gw.download(DownloadRequest(bucket, task.key, temp), sink.listener)
+            // A plain file inside a vault may live under an encrypted folder name.
+            gw.download(DownloadRequest(bucket, vaultPayload?.objectKey ?: task.key, temp), sink.listener)
         }
         val uri = withContext(Dispatchers.IO) { DownloadPublisher.publish(context, temp, task.displayName, task.mimeType) }
         dao.setLocalUri(task.id, uri)
         dao.finishIf(task.id, RUNNING, TransferStatus.Completed.name, null, now())
         temp.delete()
+    }
+
+    /**
+     * Downloads the ciphertext (resumable, like any download), decrypts it completely into a second private temp
+     * file and only then publishes the plaintext: nothing unauthenticated ever reaches the public Download folder.
+     */
+    private suspend fun downloadFromVault(task: TransferEntity, gw: OssGateway, payload: DownloadPayload) {
+        val vault = vaults.registry.get(payload.vaultId) ?: throw AppException(VaultErrors.forgotten())
+        val bucket = BucketRef(task.bucketName, task.bucketRegion)
+        val temp = TransferRepositoryImpl.downloadTemp(context, task.id)
+        val plain = TransferRepositoryImpl.vaultDownloadPlain(context, task.id)
+        temp.parentFile?.mkdirs()
+        // Check for keys before spending traffic.
+        vaults.transferKeys(vault)?.destroy() ?: throw AppException(VaultErrors.lockedForTransfer())
+        // The row's totalBytes holds the ciphertext size once a first attempt made progress.
+        val plainSize = payload.plainSize.takeIf { it >= 0 } ?: task.totalBytes.takeIf { task.doneBytes == 0L } ?: -1L
+        val sink = ProgressSink(temp.length(), if (plainSize >= 0) ContentCipher.encryptedSize(plainSize) else task.totalBytes)
+        val result = tracked(task, sink) {
+            gw.download(DownloadRequest(bucket, payload.objectKey, temp), sink.listener)
+        }
+        val keys = vaults.transferKeys(vault) ?: throw AppException(VaultErrors.lockedForTransfer())
+        try {
+            withContext(Dispatchers.IO) {
+                val written = temp.inputStream().use { cipher ->
+                    ContentCipher.decrypt(keys, cipher).use { input -> plain.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                }
+                // rclone crypt cannot detect whole blocks cut off at the end: compare with the sizes we know.
+                val expected = ContentCipher.decryptedSize(temp.length())
+                if (expected == null || written != expected || temp.length() != result.totalBytes ||
+                    (plainSize >= 0 && written != plainSize)
+                ) throw CryptoException(CryptoException.Kind.Truncated, "decrypted size mismatch")
+            }
+            val uri = withContext(Dispatchers.IO) { DownloadPublisher.publish(context, plain, task.displayName, task.mimeType) }
+            dao.setLocalUri(task.id, uri)
+            dao.finishIf(task.id, RUNNING, TransferStatus.Completed.name, null, now())
+            temp.delete()
+        } catch (e: CryptoException) {
+            // Corrupted or tampered (never retried as a network error): a retry must download again.
+            temp.delete()
+            throw AppException(VaultErrors.fromCrypto(e), e)
+        } finally {
+            keys.destroy()
+            withContext(NonCancellable + Dispatchers.IO) { plain.delete() }
+        }
     }
 
     // ---------- delete ----------
@@ -395,7 +551,7 @@ internal class TransferEngine(
                 deleteBatch(listOf(prefix), 0, counted = false) // folder marker, if any (already counted when listed)
             }
         }
-        (payload.keys + payload.prefixes).forEach { pageCache.invalidate(task.accountId, bucket.name, it) }
+        (payload.plain ?: (payload.keys + payload.prefixes)).forEach { pageCache.invalidate(task.accountId, bucket.name, it) }
         firstFailure?.let { (key, code) ->
             throw OssException(ErrorMapper.kindFromCode(code), code = code, message = "删除 $key 失败", deniedAction = "oss:DeleteObject")
         }
@@ -424,7 +580,8 @@ internal class TransferEngine(
             }
         } finally {
             // A failed cleanup still changes what is visible in the target folder.
-            payload.specs.forEach {
+            // Vault pages are cached under plaintext locations.
+            (payload.plainSpecs ?: payload.specs).forEach {
                 pageCache.invalidate(task.accountId, bucket.name, it.sourceKey)
                 pageCache.invalidate(task.accountId, bucket.name, it.targetKey)
                 pageCache.invalidate(task.accountId, bucket.name, parentPrefixOf(it.targetKey))

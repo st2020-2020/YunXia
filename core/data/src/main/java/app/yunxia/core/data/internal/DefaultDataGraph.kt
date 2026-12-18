@@ -19,10 +19,24 @@ import app.yunxia.core.data.internal.store.PrefsStore
 import app.yunxia.core.data.internal.transfer.TransferEngine
 import app.yunxia.core.data.internal.transfer.TransferRepositoryImpl
 import app.yunxia.core.data.internal.transfer.db.YunxiaDatabase
+import app.yunxia.core.data.internal.vault.DecryptServer
+import app.yunxia.core.data.internal.vault.KeystoreWrapper
+import app.yunxia.core.data.internal.vault.PlainRangeReader
+import app.yunxia.core.data.internal.vault.PresignedCipherFetcher
+import app.yunxia.core.data.internal.vault.VaultDiscovery
+import app.yunxia.core.data.internal.vault.VaultKeyStore
+import app.yunxia.core.data.internal.vault.VaultManager
+import app.yunxia.core.data.internal.vault.VaultPlainSource
+import app.yunxia.core.data.internal.vault.VaultRegistry
+import app.yunxia.core.data.internal.vault.VaultRepositoryImpl
+import app.yunxia.core.data.internal.vault.VaultThumbnails
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import app.yunxia.core.data.internal.error.ErrorContext
+import app.yunxia.core.data.internal.error.mapErrors
 import java.io.File
 
 internal class DefaultDataGraph private constructor(context: Context) : DataGraph {
@@ -38,24 +52,58 @@ internal class DefaultDataGraph private constructor(context: Context) : DataGrap
     override val settings = SettingsRepositoryImpl(store)
     override val accounts = AccountRepositoryImpl(app, store, SecretVault())
     override val buckets = BucketRepositoryImpl(accounts, store, File(app.filesDir, "yunxia/buckets"), scope)
-    val transferRepository = TransferRepositoryImpl(app, database.transfers(), accounts, settings, history, scope)
+
+    // ---------- encrypted vaults (0.7) ----------
+    private val vaultManager = VaultManager(
+        VaultRegistry(File(app.filesDir, "yunxia/vaults.json")),
+        VaultKeyStore(File(app.noBackupFilesDir, "vault-keys"), KeystoreWrapper()),
+    )
+    private val vaultDiscovery = VaultDiscovery(vaultManager)
+    private val vaultFetcher = PresignedCipherFetcher(accounts.pool)
+    private val vaultReader = PlainRangeReader(vaultFetcher)
+    private val vaultPlain = VaultPlainSource(vaultManager, vaultReader, vaultFetcher)
+    private val vaultThumbnails = VaultThumbnails(File(app.cacheDir, "vault-thumbs"), vaultPlain)
+    private val decryptServer = DecryptServer(vaultPlain, vaultThumbnails)
+    val vaultRepository = VaultRepositoryImpl(
+        accounts, settings, vaultManager, vaultDiscovery, pageCache, decryptServer, vaultThumbnails, vaultReader,
+        File(app.cacheDir, "yunxia/vault-tmp"), scope,
+    )
+    override val vaults get() = vaultRepository
+
+    val transferRepository = TransferRepositoryImpl(app, database.transfers(), accounts, settings, history, vaultManager, vaultDiscovery, scope)
     override val transfers get() = transferRepository
-    override val objects = ObjectRepositoryImpl(accounts, settings, pageCache) { transferRepository }
+    override val objects = ObjectRepositoryImpl(
+        accounts, settings, pageCache, vaultManager, vaultDiscovery, decryptServer, vaultPlain,
+        onVaultRootsDeleted = { ids -> ids.forEach { vaultRepository.forget(it) } },
+    ) { transferRepository }
     override val appLock = AppLockImpl(settings, scope)
     /** Created on first use (UI, worker or receiver); it reads its own small preferences file. */
-    val backupRepository by lazy { BackupRepositoryImpl(app, accounts, scope) }
+    val backupRepository by lazy {
+        BackupRepositoryImpl(app, accounts, scope) { accountId, location ->
+            // Also a vault this device never listed: its marker is looked up in the target and its parents.
+            vaultManager.forLocation(accountId, location) != null || withContext(Dispatchers.IO) {
+                mapErrors(ErrorContext(location.bucket.name, location.prefix, "oss:GetObject")) {
+                    accounts.pool.acquire(accountId).use { vaultDiscovery.find(accountId, it.gateway, location) } != null
+                }
+            }
+        }
+    }
     override val backup get() = backupRepository
     override val security = SecurityRepositoryImpl(
         accounts, buckets, SecurityReportStore(File(app.filesDir, "yunxia/security")), scope,
     )
-    val transferEngine = TransferEngine(app, transferRepository, accounts, settings, pageCache)
+    val transferEngine = TransferEngine(app, transferRepository, accounts, settings, pageCache, vaultManager, vaultDiscovery)
 
     init {
+        // Plaintext names inside vaults never go into the visit history.
+        history.isPrivate = { accountId, bucket, key -> vaultManager.forLocation(accountId, bucket, key) != null }
+        vaultRepository.start()
         // Re-registers backup triggers after updates and reboots without blocking app start.
         scope.launch { backupRepository }
         accounts.onRemoved = { id ->
             history.forget(id)
             pageCache.forget(id)
+            vaultRepository.forgetAccount(id)
             scope.launch {
                 buckets.forget(id)
                 security.forget(id)

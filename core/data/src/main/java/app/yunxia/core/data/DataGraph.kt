@@ -19,6 +19,7 @@ interface DataGraph {
     val appLock: AppLock
     val security: SecurityRepository
     val backup: BackupRepository
+    val vaults: VaultRepository
 }
 
 /** Implemented by the Application class so activities and workers can reach the graph. */

@@ -35,6 +35,7 @@ internal class SettingsRepositoryImpl(private val store: PrefsStore) : SettingsR
         downloadConfirmMb = s.downloadConfirmMb.coerceAtLeast(1),
         customDomain = s.customDomain?.trim()?.takeIf { it.isNotEmpty() },
         gridColumns = s.gridColumns.coerceIn(2, 6),
+        vaultAutoLockMinutes = s.vaultAutoLockMinutes.coerceAtLeast(-1),
     )
 
     private companion object {

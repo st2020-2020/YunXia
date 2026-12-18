@@ -50,6 +50,25 @@ internal class PageCache(private val dir: File, private val capacity: Int = 64) 
         }
     }
 
+    /** Vault pages hold decrypted names: memory only, never written to disk, purged when the vault locks. */
+    fun putMemory(accountId: String, location: Location, page: FilePage) {
+        synchronized(memory) { memory[key(accountId, location.bucket.name, location.prefix)] = page }
+    }
+
+    fun getMemory(accountId: String, location: Location): FilePage? =
+        synchronized(memory) { memory[key(accountId, location.bucket.name, location.prefix)] }
+
+    /** Drops every page (memory and disk) of folders at or below [prefix]: a locked vault's decrypted listings. */
+    fun purge(accountId: String, bucket: String, prefix: String) {
+        val start = key(accountId, bucket, prefix)
+        val gone = synchronized(memory) {
+            val keys = memory.keys.filter { it.startsWith(start) }
+            keys.forEach { memory.remove(it) }
+            keys
+        }
+        for (k in gone) runCatching { file(accountId, bucket, k.substring("$accountId|$bucket|".length)).delete() }
+    }
+
     /** Drops the cached page of the folder that contains [keyOrPrefix] (and of the folder itself). */
     fun invalidate(accountId: String, bucket: String, keyOrPrefix: String) {
         val trimmed = keyOrPrefix.trimEnd('/')

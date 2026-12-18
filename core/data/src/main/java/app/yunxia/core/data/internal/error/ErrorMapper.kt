@@ -1,5 +1,6 @@
 package app.yunxia.core.data.internal.error
 
+import app.yunxia.core.crypto.CryptoException
 import app.yunxia.core.data.AppException
 import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.UiError
@@ -30,6 +31,7 @@ internal object ErrorMapper {
 
     fun map(t: Throwable, ctx: ErrorContext = ErrorContext()): UiError = when (t) {
         is AppException -> t.error
+        is CryptoException -> VaultErrors.fromCrypto(t)
         is OssException -> fromOss(t, ctx)
         is SocketTimeoutException, is InterruptedIOException -> timeout(null)
         is FileNotFoundException -> UiError(
@@ -45,7 +47,8 @@ internal object ErrorMapper {
             message = "系统拒绝了云匣读写这个文件。请重新选择文件，或在系统设置中允许存储权限后重试。",
             retryable = true,
         )
-        is IOException -> UiError(
+        // Decrypting streams may surface an authentication failure wrapped in an IOException.
+        is IOException -> (t.cause as? CryptoException)?.let { VaultErrors.fromCrypto(it) } ?: UiError(
             kind = ErrorKind.Unknown,
             title = "读写文件失败",
             message = "${t.message ?: "本地读写出错"}。请检查手机剩余空间后重试。",
@@ -251,6 +254,85 @@ internal object ErrorMapper {
     }
 
     private fun jsonEscape(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+/** User-facing errors of encrypted vaults (0.7). */
+internal object VaultErrors {
+    fun locked() = UiError(
+        kind = ErrorKind.VaultLocked,
+        title = "保险箱已锁定",
+        message = "请先解锁保险箱，然后再试一次。",
+        retryable = true,
+    )
+
+    /** Background transfer of a vault whose keys are not remembered on this device. */
+    fun lockedForTransfer() = UiError(
+        kind = ErrorKind.VaultLocked,
+        title = "保险箱已锁定",
+        message = "这个保险箱没有在本机记住密码，锁定后不能在后台加密或解密。请解锁保险箱后点重试。",
+        retryable = true,
+    )
+
+    fun forgotten() = UiError(
+        kind = ErrorKind.VaultLocked,
+        title = "保险箱已从本机移除",
+        message = "这个任务所属的保险箱已经不在本机的列表里。请重新打开保险箱后再操作。",
+    )
+
+    fun wrongPassword() = UiError(
+        kind = ErrorKind.WrongPassword,
+        title = "密码错误",
+        message = "这个密码打不开保险箱。请检查大小写、空格和全角字符后重试。",
+    )
+
+    /** openExisting: the password, salt or name settings don't match the files. */
+    fun wrongPasswordOrSalt() = UiError(
+        kind = ErrorKind.WrongPassword,
+        title = "密码或盐不正确",
+        message = "用这组密码、盐和文件名设置解不开文件夹里的文件。请核对恢复卡上的内容（包括文件名加密方式）后重试。",
+    )
+
+    /** The marker has no password check (云匣 always writes one): its name settings can't be trusted. */
+    fun incompleteMarker() = notSupported(
+        "保险箱标记文件不完整",
+        "这个保险箱的标记文件（.yunxia-vault）缺少密码校验信息，可能不是云匣写入的，或被人改动过，无法确认它的文件名加密设置。" +
+            "请在文件夹的「更多」菜单中选择「作为加密文件夹打开」，按恢复卡重新填写密码、盐和文件名设置；云匣会写入完整的标记文件。",
+    )
+
+    fun tampered() = UiError(
+        kind = ErrorKind.Tampered,
+        title = "文件已损坏或被篡改",
+        message = "解密时校验没有通过：云端的密文和加密时不一样。为了安全，云匣没有输出其中任何内容。" +
+            "如果这个 Bucket 开启了版本控制，可以在 OSS 控制台从历史版本恢复。",
+    )
+
+    fun notSupported(title: String, message: String) =
+        UiError(kind = ErrorKind.NotSupported, title = title, message = message)
+
+    fun crossBoundary() = notSupported(
+        "暂不支持移入或移出保险箱",
+        "保险箱里的文件是加密保存的，在云端直接移动或复制不会加密或解密它们。请先下载，再上传到目标位置。",
+    )
+
+    fun noShareLink() = notSupported(
+        "加密文件不能生成分享链接",
+        "保险箱里的文件在云端只有密文，别人打开链接只能拿到无法查看的乱码。如需分享，请先下载解密后再发送。",
+    )
+
+    fun fromCrypto(e: CryptoException): UiError = when (e.kind) {
+        CryptoException.Kind.AuthenticationFailed, CryptoException.Kind.Truncated -> tampered()
+        CryptoException.Kind.BadHeader -> UiError(
+            kind = ErrorKind.Tampered,
+            title = "无法解密这个文件",
+            message = "它不是云匣或 rclone 加密的文件（文件头不对），可能是用其他工具直接放进保险箱的，或已损坏。" +
+                "可以下载原始数据自行检查，或从历史版本恢复。",
+        )
+        CryptoException.Kind.BadName -> UiError(
+            kind = ErrorKind.NotSupported,
+            title = "文件名无法加密",
+            message = "这个名称不能用于保险箱（可能太长）。请换一个短一些的名称。",
+        )
+    }
 }
 
 /** Runs [block], turning any failure (except coroutine cancellation) into [AppException]. */

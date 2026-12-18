@@ -100,6 +100,8 @@ internal data class SettingsDto(
     val sortAscending: Boolean = D.sortOrder.ascending,
     val gridColumns: Int = D.gridColumns,
     val quickUpload: QuickUploadDto = D.quickUpload.toDto(),
+    val vaultAutoLockMinutes: Int = D.vaultAutoLockMinutes,
+    val vaultClearThumbnailsOnLock: Boolean = D.vaultClearThumbnailsOnLock,
 ) {
     fun toModel() = AppSettings(
         biometricLock = biometricLock,
@@ -118,6 +120,8 @@ internal data class SettingsDto(
         sortOrder = SortOrder(sortField, sortAscending),
         gridColumns = gridColumns,
         quickUpload = quickUpload.toModel(),
+        vaultAutoLockMinutes = vaultAutoLockMinutes,
+        vaultClearThumbnailsOnLock = vaultClearThumbnailsOnLock,
     )
 }
 
@@ -125,6 +129,7 @@ internal fun AppSettings.toDto() = SettingsDto(
     biometricLock, autoLockMinutes, bigDownloadWifiOnly, wifiOnlyThresholdMb, concurrentTransfers, showThumbnails,
     downloadConfirmMb, defaultShareExpiry, defaultLinkFormat, customDomain, themeMode, dynamicColor,
     uploadOptions.toDto(), sortOrder.field, sortOrder.ascending, gridColumns, quickUpload.toDto(),
+    vaultAutoLockMinutes, vaultClearThumbnailsOnLock,
 )
 
 @Serializable

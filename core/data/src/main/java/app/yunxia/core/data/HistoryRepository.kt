@@ -101,6 +101,13 @@ class HistoryRepository internal constructor(
     }
 
     private val entries = mutableMapOf<String, Entry>()
+
+    /**
+     * True for locations and files inside an encrypted vault (0.7). Their plaintext names are never written to
+     * the history; set by the data graph.
+     */
+    @Volatile
+    internal var isPrivate: (accountId: String, bucket: BucketRef, keyOrPrefix: String) -> Boolean = { _, _, _ -> false }
     private val removed = mutableSetOf<String>()
 
     private fun entry(id: String) = entries.getOrPut(id) {
@@ -168,14 +175,19 @@ class HistoryRepository internal constructor(
     fun selectSpace(accountId: String, bucket: BucketRef) =
         update(accountId, true) { it.copy(space = bucket.toDto()) }
 
-    fun openDirectory(accountId: String, location: Location) =
+    fun openDirectory(accountId: String, location: Location) {
+        if (isPrivate(accountId, location.bucket, location.prefix)) return
         update(accountId) { it.visit(location.toDto()) }
+    }
 
     /** Called once the batch is committed, never on opening or dismissing the confirmation sheet. */
-    fun rememberUpload(accountId: String, location: Location) = update(accountId, true) {
-        val dto = location.toDto()
-        val selected = it.copy(space = dto.bucket)
-        if (it.enabled) selected.visit(dto).copy(upload = dto) else selected
+    fun rememberUpload(accountId: String, location: Location) {
+        val hidden = isPrivate(accountId, location.bucket, location.prefix)
+        update(accountId, true) {
+            val dto = location.toDto()
+            val selected = it.copy(space = dto.bucket)
+            if (it.enabled && !hidden) selected.visit(dto).copy(upload = dto) else selected
+        }
     }
 
     private fun HistoryDoc.visit(dto: LocationDto) = copy(
@@ -183,7 +195,12 @@ class HistoryRepository internal constructor(
         lastLocations = (listOf(dto) + lastLocations.filterNot { it.bucket == dto.bucket }).take(24),
     )
 
-    fun openFile(accountId: String, bucket: BucketRef, key: String) = update(accountId) {
+    fun openFile(accountId: String, bucket: BucketRef, key: String) {
+        if (isPrivate(accountId, bucket, key)) return
+        recordFile(accountId, bucket, key)
+    }
+
+    private fun recordFile(accountId: String, bucket: BucketRef, key: String) = update(accountId) {
         val ref = bucket.toDto()
         val file = it.files.firstOrNull { file -> file.bucket == ref && file.key == key } ?: ReadFileDto(ref, key)
         it.copy(files = it.files.prepend(file, 40))
