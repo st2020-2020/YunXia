@@ -11,6 +11,7 @@
 :feature:onboarding  browser  upload  preview  transfer  settings
         └──────────┴──────┬───────┴──────────┴───────────┘
                  :core:data  ──────►  :core:oss
+                     │  └──────────►  :core:crypto
                      │
            :core:designsystem（被 app 与所有 feature 使用，不依赖 data / oss）
 ```
@@ -18,6 +19,7 @@
 | 模块 | 职责 |
 |---|---|
 | `:core:oss` | `OssGateway`：封装阿里云官方 `oss-android-sdk`，统一 Signature V4 签名、错误、预签名链接、分片上传与断点续传、时钟偏差校正 |
+| `:core:crypto` | 纯 JVM 的客户端加密：与 rclone crypt 字节级兼容的内容加密（XSalsa20-Poly1305，64 KiB 分块）、文件名加密（EME + base32）、scrypt 密钥派生、密码生成与强度评估 |
 | `:core:data` | 仓库层（账号、Bucket、对象、传输、设置）、Room、DataStore、Keystore 加密、WorkManager 传输引擎、错误到界面文案的映射、依赖装配 `DataGraph` |
 | `:core:designsystem` | 主题（浅色/深色/动态取色）、扩展色板、字体、`YunxiaIcons` 图标、通用组件、格式化工具 |
 | `:feature:onboarding` | 欢迎页、添加/编辑账号 |
@@ -28,6 +30,7 @@
 | `:feature:settings` | 设置、账号管理 |
 | `:feature:security` | 存储安全体检 |
 | `:feature:backup` | 相册自动备份 |
+| `:feature:vault` | 加密保险箱：新建、解锁、打开已有 rclone 文件夹、恢复信息、保险箱设置 |
 | `:app` | `Application`、`MainActivity`、导航与底部栏、应用锁、外部分享入口、运行时权限、应用更新 |
 
 依赖规则：
@@ -134,6 +137,19 @@
 - 上传前先 HEAD 目标名：同大小视为已备份，不同大小依次尝试 `名称 (2).ext`；上传始终禁止覆盖。有位置权限时通过 `setRequireOriginal` 读取原图以保留 EXIF 位置。
 - 可重试错误最多 5 次，之后记为失败；凭证、权限或 Bucket 问题会停止整个备份并显示原因。备份不会删除任何本地或云端文件。
 
+### 加密保险箱
+
+需求见 [0.7 需求](specs/0.7-encrypted-vault.md)。
+
+- **格式**：[rclone crypt](https://rclone.org/crypt/)。`:core:crypto` 用 rclone 源码中的测试向量和真实 rclone 生成的样本（`core/crypto/src/test/resources/rclone-interop/`）做逐字节校验；设置 `YUNXIA_RCLONE` 指向 rclone 可执行文件时，还会用真实 rclone 反向解密云匣生成的文件。
+- **明文虚拟路径**：界面层和仓库接口始终使用明文路径。`internal/vault` 把保险箱内的明文路径逐段加密成对象键；名称加密是确定性的，因此不需要先列举。
+- **标记文件**：保险箱根目录的 `.yunxia-vault` 记录格式、文件名加密方式、盐和一段密码校验密文，不含密码或密钥。浏览到含标记的文件夹时自动识别为保险箱。
+- **混放的普通文件**：保险箱内文件名解不开的对象按普通文件处理（`encrypted = false`），在内存中记住其原始键；遇到未列举过的键时先找加密对象，不存在再回退到原始键，同名时加密对象优先。
+- **密钥**：解锁后的密钥只在内存（`VaultSession`）。选择「记住密码」时，密钥由不绑定生物识别的 Keystore AES-GCM 密钥包装后存于 `noBackupFilesDir`，后台传输可直接使用；指纹或锁屏密码只用于界面解锁。锁定时销毁未记住的密钥、清空内存中的解密列表、作废预览令牌、按设置删除本机缩略图。
+- **预览**：进程内只监听 127.0.0.1 的解密服务（`DecryptServer`）为每个文件发放随机令牌 URL，按需用带 Range 的预签名请求取回所需的 64 KiB 分块并解密，支持 Range，Coil、Media3 和 OkHttp 不需要改动。`network_security_config` 只对 127.0.0.1 放行明文 HTTP。Coil 对这些 URL 不写磁盘缓存。
+- **传输**：上传先把源文件加密到应用私有目录的临时文件，再走原有的分片上传和断点续传；对象的 Content-Type 固定为 `application/octet-stream`。下载先取回密文，解密并校验长度后再保存到 `Download/云匣`。
+- **限制**：分享链接、快速上传和相册备份不能指向保险箱；跨保险箱边界的移动和复制会被拒绝。
+
 ### 签名与“SDK 不支持的部分”
 
 官方 SDK 完成大多数请求。以下几项由模块内自研的 V4 签名器（`OssV4Signer`）配合 OkHttp 实现：
@@ -159,6 +175,7 @@
 - 账号编辑页设置 `FLAG_SECURE`（禁止截屏和录屏），粘贴密钥后会清空剪贴板。
 - 可选的应用锁使用 `BiometricPrompt`（强生物识别或设备凭据）。
 - 推荐使用只授权必要 Bucket 的 RAM 子账号或 STS 临时凭证。
+- 加密保险箱的密码不上传、不落盘；记住的密钥由 Keystore 包装。保险箱相关页面设置 `FLAG_SECURE`，复制恢复信息时把剪贴板内容标为敏感。解密后的预览文件只放在应用私有缓存，关闭预览或锁定时删除。
 
 ## 测试
 
