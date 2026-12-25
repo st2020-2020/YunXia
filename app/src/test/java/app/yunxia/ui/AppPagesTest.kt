@@ -2,6 +2,9 @@ package app.yunxia.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -62,7 +65,7 @@ import java.io.File
 
 /**
  * The real app shell on sample data. Set YUNXIA_SHOTS to a directory to keep pictures of every page, and
- * YUNXIA_SHOT_PHOTOS to one with JPEGs to fill the folders with photos.
+ * YUNXIA_SHOT_PHOTOS to one with JPEGs to use real photos instead of plain colours.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -72,7 +75,21 @@ class AppPagesTest {
 
     private val home = Location(FakeData.bucket)
     private val photos = listOf("coast", "dune", "lake", "snow", "star", "terrace", "pine", "city")
-    private val photoDir = System.getenv("YUNXIA_SHOT_PHOTOS")?.let(::File)
+    private val photoDir by lazy { System.getenv("YUNXIA_SHOT_PHOTOS")?.let(::File) ?: samplePhotos() }
+
+    /** Plain two-colour pictures, so the pages load real files and never touch the network. */
+    private fun samplePhotos(): File {
+        val dir = File(compose.activity.cacheDir, "photos").apply { mkdirs() }
+        photos.forEachIndexed { i, name ->
+            val picture = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
+            Canvas(picture).apply {
+                drawColor(Color.HSVToColor(floatArrayOf(i * 45f, .55f, .80f)))
+                drawRect(0f, 200f, 320f, 320f, Paint().apply { color = Color.HSVToColor(floatArrayOf(i * 45f + 30f, .60f, .45f)) })
+            }
+            File(dir, "$name.jpg").outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        return dir
+    }
 
     private inner class SampleObjects : ObjectRepository by FakeObjectRepository() {
         private fun file(folder: Location, name: String, size: Long) = FakeData.file(name, size, folder.prefix)
@@ -102,14 +119,14 @@ class AppPagesTest {
         override suspend fun cachedPage(location: Location) = page(location)
         override suspend fun listPage(location: Location, token: String?, pageSize: Int) = page(location)
         override fun previewUrl(bucket: app.yunxia.core.oss.BucketRef, key: String, process: String?) =
-            thumbnailUrl(FakeData.file(key.substringAfterLast('/'), 1), 0) ?: "https://example.invalid/$key"
+            checkNotNull(thumbnailUrl(FakeData.file(key.substringAfterLast('/'), 1), 0)) { "No sample picture for $key" }
         override suspend fun details(bucket: app.yunxia.core.oss.BucketRef, key: String) =
             app.yunxia.core.data.FileDetails(
                 FakeData.file(key.substringAfterLast('/'), 11_300_000, key.substringBeforeLast('/') + "/"), "image/jpeg", null, emptyMap(), null, null, 2560 to 1440,
             )
         override fun thumbnailUrl(file: FileItem.File, sizePx: Int): String? {
             val photo = photos.firstOrNull { it in file.name } ?: return null
-            return photoDir?.let { "file:///" + File(it, "$photo.jpg").path.replace('\\', '/') }
+            return File(photoDir, "$photo.jpg").toURI().toString()
         }
     }
 

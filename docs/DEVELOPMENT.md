@@ -70,7 +70,7 @@ minSdk 26，targetSdk 36。
 YUNXIA_SHOTS=/tmp/shots YUNXIA_SHOT_PHOTOS=/path/to/jpgs ./gradlew --no-daemon :app:testDebugUnitTest --tests '*AppPagesTest*'
 ```
 
-照片文件名见 `AppPagesTest`。没有照片时文件夹里显示纸张。
+照片文件名见 `AppPagesTest`。没有提供照片时，测试会生成纯色图片，不访问网络。
 
 ## 代码约定
 
