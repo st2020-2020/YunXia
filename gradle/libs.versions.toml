@@ -22,6 +22,7 @@ splashscreen = "1.2.0"
 junit = "4.13.2"
 testRunner = "1.7.0"
 turbine = "1.2.1"
+robolectric = "4.18.1"
 bouncycastle = "1.87"
 
 [libraries]
@@ -63,6 +64,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 aliyun-oss-android = { module = "com.aliyun.dpa:oss-android-sdk", version.ref = "ossSdk" }
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 bouncycastle-prov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 

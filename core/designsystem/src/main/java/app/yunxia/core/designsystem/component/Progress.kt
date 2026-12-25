@@ -23,14 +23,15 @@ import androidx.compose.ui.unit.sp
 import app.yunxia.core.designsystem.theme.YunxiaPreviewTheme
 import app.yunxia.core.designsystem.theme.YunxiaTheme
 
-/** 4dp rounded progress track; [fraction] in 0..1. */
+/** Rounded progress track; [fraction] in 0..1. */
 @Composable
 fun TransferProgressBar(
     fraction: Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
+    track: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = .10f),
 ) {
-    Box(modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+    Box(modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(track)) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).clip(CircleShape).background(color))
     }
 }

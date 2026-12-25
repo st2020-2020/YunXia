@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,20 +28,66 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.yunxia.core.designsystem.icon.YunxiaIcons
+import app.yunxia.core.designsystem.theme.FolderTint
 import app.yunxia.core.designsystem.theme.YunxiaPreviewTheme
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+
+/** Set inside a [SettingsGroup]: rows take its tint for their icons and tighter margins. */
+private val LocalRowTint = staticCompositionLocalOf<FolderTint?> { null }
+
+/** Rows that belong together, on one raised card. [tint] colours their icons. */
+@Composable
+fun SettingsGroup(title: String, tint: FolderTint, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+        Text(
+            title, Modifier.padding(start = 8.dp, top = 18.dp, bottom = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall, color = YunxiaTheme.colors.mutedText,
+        )
+        CompositionLocalProvider(LocalRowTint provides tint) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(YunxiaTheme.colors.card).padding(vertical = 4.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowIcon(icon: ImageVector) {
+    val tint = LocalRowTint.current
+    if (tint == null) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+        return
+    }
+    val light = remember(tint) { Brush.verticalGradient(listOf(lerp(tint.base, Color.White, tint.rim * .35f), tint.base)) }
+    Box(Modifier.size(38.dp).background(light, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = tint.ink, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun rowPadding() = if (LocalRowTint.current == null) PaddingValues(horizontal = 24.dp, vertical = 8.dp)
+else PaddingValues(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 9.dp)
 
 @Composable
 private fun RowTexts(title: String, subtitle: String?, modifier: Modifier) {
@@ -62,11 +110,11 @@ fun SettingsRow(
     value: String? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(rowPadding()),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+        RowIcon(icon)
         val stacked = LocalWindowInfo.current.containerDpSize.width < 360.dp || LocalDensity.current.fontScale > 1.18f
         if (stacked && value != null) {
             Column(Modifier.weight(1f)) {
@@ -96,11 +144,11 @@ fun SwitchRow(
     Row(
         modifier.fillMaxWidth().heightIn(min = 64.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(rowPadding()),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+        RowIcon(icon)
         RowTexts(title, subtitle, Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }

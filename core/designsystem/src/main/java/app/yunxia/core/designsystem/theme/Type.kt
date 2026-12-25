@@ -33,8 +33,9 @@ private fun s(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spac
 
 /** Title 21, body 16, secondary 14, caption 13, label 12. */
 val YunxiaTypography = Typography(
+    displayMedium = s(40, 50, FontWeight.Bold, -1.2f),
     displaySmall = s(32, 40),
-    headlineLarge = s(31, 40, FontWeight.Bold, -0.8f),
+    headlineLarge = s(34, 44, FontWeight.Bold, -1f),
     headlineMedium = s(26, 34, FontWeight.Bold, -0.6f),
     headlineSmall = s(19, 26, FontWeight.SemiBold, -0.4f),
     titleLarge = s(21, 28, FontWeight.SemiBold, -0.35f),

@@ -33,6 +33,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # Robolectric downloads its Android runtime (about 200 MB) outside Gradle.
+      - name: Cache Robolectric runtime
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+
       - name: Decode signing keystore
         env:
           KEYSTORE_B64: ${{ secrets.YUNXIA_KEYSTORE_BASE64 }}

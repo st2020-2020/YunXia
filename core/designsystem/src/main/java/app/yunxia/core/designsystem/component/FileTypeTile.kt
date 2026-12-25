@@ -20,7 +20,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.yunxia.core.designsystem.R
 import app.yunxia.core.designsystem.icon.YunxiaIcons
+import app.yunxia.core.designsystem.theme.TintRole
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.core.designsystem.theme.tint
 
 /** Kinds of file/folder tile. */
 enum class FileTileKind { Folder, Image, Video, Audio, Pdf, Text, Archive, Other, Spreadsheet }
@@ -30,7 +32,7 @@ fun MarkdownTile(modifier: Modifier = Modifier, size: Dp = 40.dp) {
     Image(painterResource(R.drawable.markdown), null, modifier.size(size))
 }
 
-/** Neutral file glyphs, with a folded tab silhouette for folders. */
+/** File glyph on the tint of its kind, or a small folder. */
 @Composable
 fun FileTypeTile(
     kind: FileTileKind,
@@ -39,18 +41,18 @@ fun FileTypeTile(
     cornerRadius: Dp = 10.dp,
 ) {
     if (kind == FileTileKind.Folder) {
-        Image(painterResource(R.drawable.folder), null, modifier.size(size))
+        FolderGlyph(TintRole.Family.tint, modifier, size)
         return
     }
     val c = YunxiaTheme.colors
     val m = MaterialTheme.colorScheme
     val (bg: Color, fg: Color, icon: ImageVector) = when (kind) {
         FileTileKind.Folder -> Triple(c.tileFolderBg, c.tileFolderFg, YunxiaIcons.Folder)
-        FileTileKind.Image -> Triple(m.secondaryContainer, m.onSecondaryContainer, YunxiaIcons.Image)
+        FileTileKind.Image -> Triple(m.primaryContainer, m.onPrimaryContainer, YunxiaIcons.Image)
         FileTileKind.Video -> Triple(c.tileVideoBg, c.tileVideoFg, YunxiaIcons.Play)
         FileTileKind.Audio -> Triple(c.warningContainer, c.onWarningContainer, YunxiaIcons.Audio)
         FileTileKind.Pdf -> Triple(c.tileDocBg, c.tileDocFg, YunxiaIcons.Pdf)
-        FileTileKind.Spreadsheet -> Triple(c.tileDocBg, c.tileDocFg, YunxiaIcons.Spreadsheet)
+        FileTileKind.Spreadsheet -> Triple(c.successContainer, c.onSuccessContainer, YunxiaIcons.Spreadsheet)
         FileTileKind.Text -> Triple(c.tileTextBg, c.tileTextFg, YunxiaIcons.Code)
         FileTileKind.Archive -> Triple(c.tileArchiveBg, c.tileArchiveFg, YunxiaIcons.Archive)
         FileTileKind.Other -> Triple(m.surfaceContainerHigh, m.onSurfaceVariant, YunxiaIcons.File)

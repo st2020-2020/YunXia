@@ -6,6 +6,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,15 +39,45 @@ import app.yunxia.core.designsystem.theme.YunxiaTheme
 
 val GalleryEase = CubicBezierEasing(.22f, 1f, .36f, 1f)
 
+/** Page background with a soft light in the upper right corner. */
+@Composable
+fun Modifier.pageGlow(glow: Color = YunxiaTheme.colors.glow): Modifier {
+    val canvas = MaterialTheme.colorScheme.background
+    return drawWithCache {
+        val light = Brush.radialGradient(
+            0f to glow, .45f to glow.copy(alpha = .5f), 1f to Color.Transparent,
+            center = Offset(size.width * .82f, 40.dp.toPx()), radius = 330.dp.toPx(),
+        )
+        onDrawBehind {
+            drawRect(canvas)
+            drawRect(light)
+        }
+    }
+}
+
 @Composable
 fun GalleryHeader(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 24.dp, end = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().heightIn(min = 76.dp).padding(start = 22.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         actions()
     }
+}
+
+/** A quiet button that floats on the page, for headers. */
+@Composable
+fun GlassButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    TextButton(
+        onClick, modifier.heightIn(min = 48.dp),
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = YunxiaTheme.colors.card.copy(alpha = .85f), contentColor = MaterialTheme.colorScheme.onSurface,
+        ), contentPadding = PaddingValues(horizontal = 18.dp),
+    ) { Text(label, style = MaterialTheme.typography.titleSmall) }
 }
 
 @Composable
