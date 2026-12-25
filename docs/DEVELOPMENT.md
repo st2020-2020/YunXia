@@ -23,7 +23,7 @@ SDK 已接受许可时，AGP 会自动下载缺少的 Platform 和 Build-Tools�
 ./gradlew :app:assembleDebug        # 调试包
 ./gradlew :app:assembleBeta         # 测试包，默认不混淆，有发布密钥时使用固定签名
 ./gradlew testDebugUnitTest         # 全部单元测试
-./gradlew :app:connectedDebugAndroidTest  # 在测试设备上检查导航、预览和升级交互
+./gradlew :app:connectedDebugAndroidTest  # 在测试设备上检查预览和升级交互
 ./gradlew :core:oss:testDebugUnitTest   # 单个模块的测试
 ./gradlew :app:installDebug         # 安装到已连接的设备
 ```
@@ -61,6 +61,16 @@ WorkManager 2.12、Coil 3、Media3 1.11、OkHttp 5、阿里云 `oss-android-sdk`
 minSdk 26，targetSdk 36。
 
 所有依赖版本都集中在 [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)，新增库只在这里声明。
+
+## 界面渲染测试
+
+`testDebugUnitTest` 用 Robolectric 在本机渲染真实页面，不需要模拟器。首次运行会下载约 200 MB 的 Android 运行库。设置下面两个环境变量，可以导出每个页面的截图，并用自己的照片填充文件夹：
+
+```bash
+YUNXIA_SHOTS=/tmp/shots YUNXIA_SHOT_PHOTOS=/path/to/jpgs ./gradlew --no-daemon :app:testDebugUnitTest --tests '*AppPagesTest*'
+```
+
+照片文件名见 `AppPagesTest`。没有照片时文件夹里显示纸张。
 
 ## 代码约定
 
