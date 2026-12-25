@@ -66,12 +66,16 @@ import app.yunxia.core.designsystem.component.ConfirmDialog
 import app.yunxia.core.designsystem.component.ErrorPanel
 import app.yunxia.core.designsystem.component.FileTileKind
 import app.yunxia.core.designsystem.component.FileTypeTile
+import app.yunxia.core.designsystem.component.FrostedBar
 import app.yunxia.core.designsystem.component.KeyValueRow
 import app.yunxia.core.designsystem.component.YxAction
 import app.yunxia.core.designsystem.component.rememberCopier
 import app.yunxia.core.designsystem.format.formatBytes
 import app.yunxia.core.designsystem.format.formatShortDate
 import app.yunxia.core.designsystem.icon.YunxiaIcons
+import app.yunxia.core.designsystem.theme.TintRole
+import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.core.designsystem.theme.tint
 import app.yunxia.core.oss.Acl
 import kotlinx.coroutines.launch
 
@@ -226,12 +230,11 @@ private fun BoxScope.ReadyContent(
         )
     }
     AnimatedVisibility(showChrome && !unavailable, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(PreviewColors.Scrim)
-                .windowInsetsPadding(WindowInsets.navigationBars),
-        ) {
+        // The front of the folder this file lies in.
+        val folder = file.key.substringBeforeLast('/', file.bucket.name).substringAfterLast('/')
+        val tint = if (cb.encrypted) TintRole.Vault.tint else YunxiaTheme.tints.of(folder)
+        FrostedBar(tint, emptyList(), Modifier.fillMaxWidth()) {
+          Column(Modifier.fillMaxWidth().padding(top = 6.dp).windowInsetsPadding(WindowInsets.navigationBars)) {
             if (isImage) {
                 OriginalPills(
                     file, showingOriginal = file.key in state.originals,
@@ -246,6 +249,7 @@ private fun BoxScope.ReadyContent(
                 MediaControls(media, Modifier.padding(vertical = 4.dp))
             }
             ActionBar(cb)
+          }
         }
     }
 }

@@ -1,17 +1,17 @@
 package app.yunxia.feature.browser
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.yunxia.core.data.BackupCardUi
 import app.yunxia.core.data.BucketSummary
 import app.yunxia.core.data.Favorite
 import app.yunxia.core.data.FileItem
@@ -33,6 +33,8 @@ internal class StorageHome(
     val onChoose: () -> Unit,
     val onRefresh: () -> Unit,
     val error: String?,
+    val backup: BackupCardUi? = null,
+    val onOpenBackup: () -> Unit = {},
 )
 
 internal fun spaceIndex(spaces: List<BucketSummary>, name: String?) =
@@ -55,32 +57,26 @@ internal fun spaceCaption(bucket: BucketSummary): String {
     }
 }
 
+/** What the round add button of the home page offers. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AddMenu(actions: BrowserActions, createVault: Boolean = true) {
-    var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }) {
-        Box(Modifier.size(35.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(YunxiaIcons.Plus, "上传或新建", tint = MaterialTheme.colorScheme.onPrimary)
-        }
-    }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false }, containerColor = MaterialTheme.colorScheme.surface) {
+internal fun AddSheet(actions: BrowserActions, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
         Text("添加", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        SheetRow(YunxiaIcons.Upload, "上传文件") { open = false; actions.onUpload() }
-        SheetRow(YunxiaIcons.FolderPlus, "新建文件夹") { open = false; actions.onShowNewFolder() }
-        val create = actions.onCreateVault
-        if (createVault && create != null) SheetRow(YunxiaIcons.Lock, "新建加密保险箱") { open = false; create() }
+        SheetRow(YunxiaIcons.Upload, "上传文件") { onDismiss(); actions.onUpload() }
+        SheetRow(YunxiaIcons.FolderPlus, "新建文件夹") { onDismiss(); actions.onShowNewFolder() }
+        actions.onCreateVault?.let { create -> SheetRow(YunxiaIcons.Lock, "新建加密保险箱") { onDismiss(); create() } }
         Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
-internal fun ShortcutList(home: StorageHome, actions: BrowserActions, onRoot: () -> Unit) {
+internal fun ShortcutList(home: StorageHome, actions: BrowserActions, inset: Dp, onRoot: () -> Unit) {
     if (home.favorites.isEmpty()) {
         ScrollableCenter {
             EmptyState(YunxiaIcons.Star, "暂无常用位置", "轻点文件或文件夹右侧的更多按钮，加入常用。", action = YxAction("浏览全部文件", onRoot))
         }
-    } else LazyColumn(Modifier.fillMaxSize()) {
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = inset)) {
         items(home.favorites, key = { it.fileKey?.let { key -> "f:$key" } ?: "d:${it.location.ossPath}" }) { favorite ->
             val target = favorite.location
             val fileKey = favorite.fileKey
@@ -88,8 +84,8 @@ internal fun ShortcutList(home: StorageHome, actions: BrowserActions, onRoot: ()
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
                     .clickable { actions.onOpenFavoriteFile(fileKey) }.padding(start = 24.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                    if (fileKey.endsWith(".md", true)) MarkdownTile(size = 32.dp)
-                    else FileTypeTile(FileKinds.of(fileKey).toTile(), size = 32.dp)
+                    if (fileKey.endsWith(".md", true)) MarkdownTile(size = 40.dp)
+                    else FileTypeTile(FileKinds.of(fileKey).toTile(), size = 40.dp)
                     Column(Modifier.weight(1f)) {
                         Text(favorite.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (target.prefix.isNotEmpty()) Text(target.prefix, style = MaterialTheme.typography.bodySmall,

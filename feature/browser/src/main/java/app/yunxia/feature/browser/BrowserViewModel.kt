@@ -104,6 +104,7 @@ data class BrowserUiState(
     val undecryptableCount: Int = 0,
     /** Roots of known vaults, to tell a vault root from a folder inside one. */
     val vaultRoots: Set<Location> = emptySet(),
+    val unlockedRoots: Set<Location> = emptySet(),
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
 }
@@ -214,6 +215,7 @@ class BrowserViewModel(
             lockedVault = locked,
             undecryptableCount = if (locked != null) 0 else c.undecryptableCount,
             vaultRoots = vaultsNow.map { it.root }.toSet(),
+            unlockedRoots = vaultsNow.filter { it.unlocked }.map { it.root }.toSet(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowserUiState(
         location, searchActive = searchMode, searchLocation = core.value.searchLocation,
@@ -784,7 +786,7 @@ class BrowserViewModel(
     companion object {
         /** List/grid choice is remembered across folders for the life of the process. */
         @Volatile
-        var lastViewMode: ViewMode = ViewMode.List
+        var lastViewMode: ViewMode = ViewMode.Grid
 
     }
 }

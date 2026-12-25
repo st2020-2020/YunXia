@@ -5,15 +5,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,14 +26,18 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.yunxia.core.data.BackupToggle
 import app.yunxia.core.data.TransferDirection
 import app.yunxia.core.data.TransferTask
 import app.yunxia.core.designsystem.component.GalleryEase
+import app.yunxia.core.designsystem.component.Pocket
 import app.yunxia.core.designsystem.component.TransferProgressBar
 import app.yunxia.core.designsystem.format.formatBytes
 import app.yunxia.core.designsystem.format.formatShortDate
 import app.yunxia.core.designsystem.icon.YunxiaIcons
+import app.yunxia.core.designsystem.theme.TintRole
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.core.designsystem.theme.tint
 
 internal class TransfersActions(
     val onUpload: (() -> Unit)? = null,
@@ -67,6 +68,13 @@ private fun directionIcon(direction: TransferDirection) = when (direction) {
     TransferDirection.Rename -> YunxiaIcons.Edit
 }
 
+private fun directionTint(direction: TransferDirection) = when (direction) {
+    TransferDirection.Upload -> TintRole.Family
+    TransferDirection.Download -> TintRole.Backup
+    TransferDirection.Delete -> TintRole.Alert
+    TransferDirection.Copy, TransferDirection.Move, TransferDirection.Rename -> TintRole.Docs
+}
+
 @Composable
 internal fun TransferRow(group: TransferGroup, now: Long, actions: TransfersActions) {
     val colors = MaterialTheme.colorScheme
@@ -77,12 +85,10 @@ internal fun TransferRow(group: TransferGroup, now: Long, actions: TransfersActi
     }.padding(horizontal = 24.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(colors.surfaceContainer), contentAlignment = Alignment.Center) {
-                Icon(directionIcon(group.direction), null, Modifier.size(21.dp))
-            }
+            Pocket((if (group.encrypted) TintRole.Vault else directionTint(group.direction)).tint, directionIcon(group.direction))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(group.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
@@ -103,7 +109,7 @@ internal fun TransferRow(group: TransferGroup, now: Long, actions: TransfersActi
             }
         }
         when (group.section) {
-            TransferSection.Running -> GroupProgress(group, Modifier.padding(top = 12.dp, bottom = 20.dp))
+            TransferSection.Running -> GroupProgress(group, Modifier.padding(start = 68.dp, top = 6.dp, bottom = 14.dp))
             TransferSection.Attention -> {
                 Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)
                     .clip(MaterialTheme.shapes.medium).background(colors.surfaceContainer).padding(horizontal = 16.dp)) {
@@ -130,7 +136,6 @@ internal fun TransferRow(group: TransferGroup, now: Long, actions: TransfersActi
                 }
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
     }
 }
 

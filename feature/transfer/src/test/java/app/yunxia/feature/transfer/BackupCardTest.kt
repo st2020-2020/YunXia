@@ -2,6 +2,8 @@ package app.yunxia.feature.transfer
 
 import app.yunxia.core.data.BackupState
 import app.yunxia.core.data.BackupStatus
+import app.yunxia.core.data.BackupToggle
+import app.yunxia.core.data.backupCardOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

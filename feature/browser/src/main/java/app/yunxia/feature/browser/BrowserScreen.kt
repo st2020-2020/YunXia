@@ -93,6 +93,7 @@ internal fun BrowserRoute(
             cacheKey = { f, px -> "$accountId/" + graph.objects.thumbnailCacheKey(f, px) },
         )
     }
+    val peeks = remember(thumbnails) { FolderPeeks.shared(context, graph.objects, accountId, thumbnails) }
 
     LaunchedEffect(vm) {
         vm.effects.collect { effect ->
@@ -197,7 +198,7 @@ internal fun BrowserRoute(
 
     val shown = if (pickingShare) state.copy(items = visibleWhenPickingShare(state.items)) else state
     BrowserContent(state = shown.copy(history = history, pickingShare = pickingShare),
-        actions = actions, thumbnails = thumbnails, snackbarHostState = snackbar, home = home)
+        actions = actions, thumbnails = thumbnails, snackbarHostState = snackbar, home = home, peeks = peeks)
     if (choosingScope) {
         FolderPickerRoute(
             title = "更改搜索目录",

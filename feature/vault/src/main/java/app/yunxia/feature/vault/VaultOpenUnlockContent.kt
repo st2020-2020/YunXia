@@ -1,5 +1,7 @@
 package app.yunxia.feature.vault
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,9 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +28,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
@@ -34,11 +37,15 @@ import androidx.compose.ui.unit.dp
 import app.yunxia.core.crypto.NameEncryption
 import app.yunxia.core.designsystem.component.BadgeTone
 import app.yunxia.core.designsystem.component.ConfirmDialog
+import app.yunxia.core.designsystem.component.FrostedFolder
 import app.yunxia.core.designsystem.component.InfoBanner
 import app.yunxia.core.designsystem.component.SegmentedChoice
 import app.yunxia.core.designsystem.component.SwitchRow
+import app.yunxia.core.designsystem.component.VaultDial
 import app.yunxia.core.designsystem.icon.YunxiaIcons
+import app.yunxia.core.designsystem.theme.TintRole
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.core.designsystem.theme.tint
 
 // ---------- Open an existing rclone crypt folder ----------
 
@@ -138,13 +145,10 @@ internal fun UnlockContent(state: UnlockUiState, actions: UnlockActions, modifie
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier.size(72.dp).background(MaterialTheme.colorScheme.surfaceContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { Icon(YunxiaIcons.Lock, null, Modifier.size(32.dp)) }
+            LockedVault(state.working)
             Text(
                 state.vaultName, Modifier.padding(top = 8.dp),
-                style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center,
             )
             Text("已加密的保险箱", style = MaterialTheme.typography.bodyMedium, color = YunxiaTheme.colors.mutedText)
             Text(state.vaultPath, style = YunxiaTheme.mono, color = YunxiaTheme.colors.mutedText, textAlign = TextAlign.Center)
@@ -221,6 +225,16 @@ internal fun UnlockContent(state: UnlockUiState, actions: UnlockActions, modifie
             onDismiss = actions.onCancelForget,
         )
     }
+}
+
+/** The closed vault. Its dial turns while the key is being derived. */
+@Composable
+private fun LockedVault(working: Boolean) {
+    val turn by animateFloatAsState(if (working) 290f else 0f, spring(.7f, 40f), label = "Dial")
+    FrostedFolder(
+        TintRole.Vault.tint, Modifier.width(216.dp).padding(bottom = 12.dp),
+        front = { VaultDial(Modifier.align(Alignment.Center), 84.dp) { turn } },
+    )
 }
 
 @Composable

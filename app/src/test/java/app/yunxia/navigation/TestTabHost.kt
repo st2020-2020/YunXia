@@ -32,6 +32,6 @@ internal fun TestTabHost(nav: NavHostController, onClick: () -> Unit = {}) {
             }
             composable<HistoryRoute> { Text("历史记录", Modifier.fillMaxSize().testTag("history")) }
         }
-        NavigationChrome(entry?.selectedTab(), 0, rail = false, onSelect = select)
+        NavigationChrome(entry?.selectedTab(), 0, rail = false, onSelect = select, onAdd = {})
     }
 }

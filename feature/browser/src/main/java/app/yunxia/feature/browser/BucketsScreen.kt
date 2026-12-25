@@ -41,6 +41,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import app.yunxia.core.data.backupCardOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -114,6 +115,7 @@ internal fun BucketsRoute(
     onSearch: (Location) -> Unit,
     chooseSpace: Boolean,
     onCreateVault: ((parent: Location, existingFolder: Location?) -> Unit)? = null,
+    onOpenBackup: () -> Unit = {},
 ) {
     val graph = LocalDataGraph.current
     val vm: BucketsViewModel = viewModel { BucketsViewModel(graph.accounts, graph.buckets) }
@@ -172,12 +174,15 @@ internal fun BucketsRoute(
         }
         onPauseOrDispose {}
     }
+    val backup by graph.backup.status.collectAsStateWithLifecycle()
     val home = StorageHome(
         spaces, index, state.shortcuts.filter { it.location.bucket == bucket },
         onSwitch = { next, left -> choose(Location(spaces[next].ref), resume = true, left = left) },
         onChoose = { choosing = true },
         onRefresh = vm::refresh,
         error = state.error?.title,
+        backup = backupCardOf(backup),
+        onOpenBackup = onOpenBackup,
     )
     key(account.id) {
         AnimatedContent(

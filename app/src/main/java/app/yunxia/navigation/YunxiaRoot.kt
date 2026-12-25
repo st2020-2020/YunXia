@@ -13,6 +13,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,10 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
@@ -147,10 +151,19 @@ internal fun YunxiaRoot(
     val selected = backStack?.selectedTab()?.takeIf {
         !chrome.bottomBarHidden && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     }
+    // An open folder brings its own toolbar: its front, dropped to the bottom of the page.
+    val folderOpen = browser != null && selected == Tab.Storage
     val window = LocalWindowInfo.current.containerDpSize
     val rail = window.width > window.height && window.height < 540.dp
     val count = if (failedTransfers > 0) failedTransfers else activeTransfers
     val showChrome = accountId != null && backStack != null
+    val dockTop = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DockHeight + DockMargin
+    val dockInset = if (rail || !showChrome) 0.dp else dockTop
+    SideEffect { chrome.dockInset = dockInset }
+    val add = {
+        val here = chrome.onAdd
+        if (selected == Tab.Storage && here != null) here() else startUpload()
+    }
     val updateHint by updates.hint.collectAsStateWithLifecycle(initialValue = null)
     val announcement by updates.announcement.collectAsStateWithLifecycle(initialValue = null)
     val notices = remember { SnackbarHostState() }
@@ -238,16 +251,13 @@ internal fun YunxiaRoot(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(notices) },
-        bottomBar = {
-            if (showChrome && !rail) NavigationChrome(selected, count, rail = false, onSelect = select)
-        },
+        snackbarHost = { SnackbarHost(notices, Modifier.padding(bottom = if (selected != null) dockTop else 0.dp)) },
     ) { padding ->
+      Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
         Row(
-            Modifier.padding(padding).consumeWindowInsets(padding)
-                .then(if (selected != null && rail) Modifier.navigationBarsPadding() else Modifier).imePadding(),
+            Modifier.fillMaxSize().then(if (selected != null && rail) Modifier.navigationBarsPadding() else Modifier).imePadding(),
         ) {
-            if (showChrome && rail) NavigationChrome(selected, count, rail = true, onSelect = select)
+            if (showChrome && rail) NavigationChrome(selected, count, rail = true, onSelect = select, onAdd = add)
             key(accountId) {
                 val owner = rememberViewModelStoreOwner()
                 // Transfers and settings share the account's models across directory changes.
@@ -310,6 +320,7 @@ internal fun YunxiaRoot(
                             )
                         }
                         composable<BucketsRoute> { entry ->
+                          FolderScope {
                             MainPages(entry, gestures, select, secondary) {
                                 val showChooser = rememberSaveable { openSwitcher }
                                 LaunchedEffect(Unit) { openSwitcher = false }
@@ -331,11 +342,14 @@ internal fun YunxiaRoot(
                                             ),
                                         )
                                     },
+                                    onOpenBackup = { nav.navigate(BackupRoute) },
                                 )
                             }
+                          }
                         }
                         composable<BrowserRoute> { entry ->
                             val route = entry.toRoute<BrowserRoute>()
+                          FolderScope {
                             MainPages(entry, gestures, select, secondary) {
                                 BrowserScreen(
                                     location = route.location,
@@ -363,6 +377,7 @@ internal fun YunxiaRoot(
                                     },
                                 )
                             }
+                          }
                         }
                         composable<PreviewRoute> { entry ->
                             val route = entry.toRoute<PreviewRoute>()
@@ -434,6 +449,10 @@ internal fun YunxiaRoot(
                 }
             }
         }
+        if (showChrome && !rail) NavigationChrome(
+            selected.takeIf { !folderOpen }, count, rail = false, onSelect = select, onAdd = add, Modifier.align(Alignment.BottomCenter),
+        )
+      }
     }
 
     key(upload.session) {

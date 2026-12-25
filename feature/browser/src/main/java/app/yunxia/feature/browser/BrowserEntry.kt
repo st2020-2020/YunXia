@@ -17,9 +17,11 @@ fun BucketsScreen(
     chooseSpace: Boolean = false,
     /** 新建加密保险箱 in the 添加 menu of a bucket's root (0.7); hidden while null. */
     onCreateVault: ((parent: Location, existingFolder: Location?) -> Unit)? = null,
+    /** The backup folder on the home page. */
+    onOpenBackup: () -> Unit = {},
 ) {
     BucketsRoute(onOpenLocation, onAddAccount, onManageAccounts, onOpenPreview, onShareLink, onUpload, onSearch, chooseSpace,
-        onCreateVault)
+        onCreateVault, onOpenBackup)
 }
 
 /**

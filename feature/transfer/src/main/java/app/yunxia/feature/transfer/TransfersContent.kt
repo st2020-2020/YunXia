@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -29,16 +27,23 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import app.yunxia.core.data.BackupCardUi
 import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.TransferTask
+import app.yunxia.core.designsystem.LocalAppChrome
 import app.yunxia.core.designsystem.component.EmptyState
 import app.yunxia.core.designsystem.component.ErrorPanel
 import app.yunxia.core.designsystem.component.GalleryHeader
+import app.yunxia.core.designsystem.component.GlassButton
 import app.yunxia.core.designsystem.component.InfoBanner
 import app.yunxia.core.designsystem.component.YxAction
+import app.yunxia.core.designsystem.component.pageGlow
 import app.yunxia.core.designsystem.icon.YunxiaIcons
+import app.yunxia.core.designsystem.theme.TintRole
 import app.yunxia.core.designsystem.theme.YunxiaTheme
+import app.yunxia.core.designsystem.theme.tint
 
 @Composable
 internal fun TransfersContent(
@@ -49,21 +54,23 @@ internal fun TransfersContent(
     modifier: Modifier = Modifier,
     backup: BackupCardUi? = null,
 ) {
+    val dock = LocalAppChrome.current.dockInset
     Scaffold(
-        modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = modifier.pageGlow(TintRole.Family.tint.base),
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.statusBars,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(snackbarHostState, Modifier.padding(bottom = dock)) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             GalleryHeader("传输") {
-                actions.onUpload?.let { upload ->
-                    IconButton(upload) { Icon(YunxiaIcons.Upload, "上传文件") }
+                if (state.groups.any { it.section == TransferSection.Running }) {
+                    GlassButton(if (state.allPaused) "全部继续" else "全部暂停", actions.onTogglePauseAll)
                 }
             }
             if (state.groups.isEmpty()) {
                 backup?.let { BackupSummaryCard(it, actions.onOpenBackup, actions.onToggleBackup) }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().padding(bottom = dock), contentAlignment = Alignment.Center) {
                     EmptyState(
                         YunxiaIcons.Transfer, if (state.loaded) "暂无传输任务" else "正在读取传输记录",
                         "上传、下载、移动和重命名进度会显示在这里。",
@@ -72,7 +79,7 @@ internal fun TransfersContent(
                 }
                 return@Column
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + dock)) {
                 backup?.let { card ->
                     item(key = "backup-card") { BackupSummaryCard(card, actions.onOpenBackup, actions.onToggleBackup) }
                 }
@@ -85,13 +92,10 @@ internal fun TransfersContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("${section.label}  ${groups.size}", Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleSmall, color = YunxiaTheme.colors.mutedText)
+                                style = MaterialTheme.typography.titleMedium, color = YunxiaTheme.colors.mutedText)
                             when (section) {
-                                TransferSection.Running -> TextButton(actions.onTogglePauseAll) {
-                                    Text(if (state.allPaused) "全部继续" else "全部暂停")
-                                }
                                 TransferSection.Finished -> TextButton(actions.onClearFinished) { Text("清空记录") }
-                                TransferSection.Attention -> Unit
+                                TransferSection.Running, TransferSection.Attention -> Unit
                             }
                         }
                     }

@@ -1,5 +1,6 @@
 package app.yunxia.navigation
 
+import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,8 +34,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Check the pixels *between* destinations. Final-state tests also pass when a page just snaps. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
 class PageMotionTest {
     @get:Rule val compose = createComposeRule()
     private var tab by mutableStateOf(Tab.Storage)
@@ -64,6 +72,15 @@ class PageMotionTest {
         compose.mainClock.autoAdvance = false
     }
 
+    /** Frame by frame, so state written by an input reaches the effect that starts the animation. */
+    private fun advance(millis: Long) {
+        compose.waitForIdle()
+        repeat((millis / 16).toInt() + 1) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+    }
+
     /** Scan a row through the middle, with no overlap or exposed background allowed. */
     private fun fractions(): List<Float> {
         val image = pages.captureToImage().toPixelMap()
@@ -83,17 +100,17 @@ class PageMotionTest {
             down(Offset(width * .85f, center.y))
             moveBy(Offset(width * -.32f, 0f), 140)
         }
-        compose.mainClock.advanceTimeBy(64)
+        advance(64)
         assertEquals(.32f, fractions()[1], .025f)
         assertEquals(Tab.Storage, tab)
         assertEquals(listOf(Tab.Storage), resumed)
         pages.performTouchInput { moveBy(Offset(width * -.2f, 0f), 95) }
-        compose.mainClock.advanceTimeBy(48)
+        advance(48)
         assertEquals(.52f, fractions()[1], .025f)
         pages.performTouchInput { up() }
-        compose.mainClock.advanceTimeBy(64)
+        advance(64)
         assertTrue(fractions()[1] in 0.52f..0.995f)
-        compose.mainClock.advanceTimeBy(320)
+        advance(320)
         assertEquals(1f, fractions()[1])
         assertEquals(Tab.Transfers, tab)
     }
@@ -104,12 +121,12 @@ class PageMotionTest {
             down(Offset(width * .15f, center.y))
             moveBy(Offset(width * .45f, 0f), 170)
         }
-        compose.mainClock.advanceTimeBy(64)
+        advance(64)
         assertEquals(.45f, fractions()[1], .025f)
         pages.performTouchInput { cancel() }
-        compose.mainClock.advanceTimeBy(64)
+        advance(64)
         assertTrue(fractions()[1] in 0.005f..0.44f)
-        compose.mainClock.advanceTimeBy(320)
+        advance(320)
         assertEquals(1f, fractions()[0])
         assertEquals(listOf(Tab.Storage), resumed)
     }
@@ -126,44 +143,44 @@ class PageMotionTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         compose.runOnIdle { nav.navigate(HistoryRoute) }
-        compose.mainClock.advanceTimeBy(96)
+        advance(96)
         val entering = fractions()[1]
         assertTrue("Entering $entering", entering in 0.05f..0.98f)
-        compose.mainClock.advanceTimeBy(340)
+        advance(340)
         assertEquals(1f, fractions()[1])
         compose.runOnIdle { nav.popBackStack() }
-        compose.mainClock.advanceTimeBy(80)
+        advance(80)
         val leaving = fractions()[1]
         assertTrue("Leaving $leaving", leaving in 0.02f..0.95f)
-        compose.mainClock.advanceTimeBy(340)
+        advance(340)
         assertEquals(1f, fractions()[0])
     }
 
     @Test fun directEndToEndTapsSkipTheMiddleAndCanReverseInFlight() {
         launch()
         compose.runOnIdle { tab = Tab.Settings }
-        compose.mainClock.advanceTimeBy(80)
+        advance(80)
         val first = fractions()
         assertEquals(0f, first[1])
         assertTrue(first[2] in 0.05f..0.96f)
         compose.runOnIdle { tab = Tab.Storage }
-        compose.mainClock.advanceTimeBy(96)
+        advance(96)
         val reverse = fractions()
         assertEquals(0f, reverse[1])
         assertTrue(reverse[2] < first[2])
-        compose.mainClock.advanceTimeBy(380)
+        advance(380)
         assertEquals(1f, fractions()[0])
         for (destination in listOf(Tab.Settings, Tab.Storage)) {
             compose.runOnIdle { tab = destination }
             repeat(5) {
-                compose.mainClock.advanceTimeBy(64)
+                advance(64)
                 assertEquals(0f, fractions()[1])
             }
-            compose.mainClock.advanceTimeBy(80)
+            advance(80)
             assertEquals(1f, fractions()[destination.ordinal])
         }
         compose.runOnIdle { tab = Tab.Transfers }
-        compose.mainClock.advanceTimeBy(400)
+        advance(400)
         assertEquals(1f, fractions()[1])
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -54,11 +55,21 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import app.yunxia.core.designsystem.component.rememberDevicePhotos
+import app.yunxia.core.designsystem.component.printTurn
+import app.yunxia.core.designsystem.component.pageGlow
+import app.yunxia.core.designsystem.component.BackupFolder
+import app.yunxia.core.data.BackupCardUi
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,15 +77,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.yunxia.core.data.ErrorKind
 import app.yunxia.core.data.FileItem
@@ -83,7 +89,6 @@ import app.yunxia.core.data.SortField
 import app.yunxia.core.data.SortOrder
 import app.yunxia.core.data.TransferTask
 import app.yunxia.core.designsystem.LocalAppChrome
-import app.yunxia.core.designsystem.component.Breadcrumbs
 import app.yunxia.core.designsystem.component.EmptyState
 import app.yunxia.core.designsystem.component.ErrorPanel
 import app.yunxia.core.designsystem.component.GalleryTab
@@ -167,6 +172,7 @@ internal fun BrowserContent(
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     home: StorageHome? = null,
+    peeks: FolderPeeks? = null,
 ) {
     val chrome = LocalAppChrome.current
     LaunchedEffect(state.selectionMode) { chrome.bottomBarHidden = state.selectionMode }
@@ -181,30 +187,23 @@ internal fun BrowserContent(
     val now = remember { System.currentTimeMillis() }
 
     var shortcuts by rememberSaveable { mutableStateOf(false) }
-    val window = LocalWindowInfo.current.containerDpSize
-    val compact = window.height < 510.dp
+    val compact = LocalWindowInfo.current.containerDpSize.height < 510.dp
     val density = LocalDensity.current
-    val skyHeight = if (window.height < 560.dp) 0.dp else ((window.height - 496.dp) * .32f).coerceAtMost(111.dp)
-    val limit = with(density) { skyHeight.toPx() }
-    // Save a fraction, not screen pixels. Resizing or entering multi-select must not lose the scroll position.
-    var collapsed by rememberSaveable { mutableFloatStateOf(0f) }
-    val collapse = remember(limit) {
-        object : NestedScrollConnection {
-            fun move(dy: Float): Offset {
-                if (limit <= 0f) return Offset.Zero
-                val before = collapsed
-                collapsed = (before - dy / limit).coerceIn(0f, 1f)
-                return Offset(0f, (before - collapsed) * limit)
-            }
-            override fun onPreScroll(available: Offset, source: NestedScrollSource) =
-                if (available.y < 0) move(available.y) else Offset.Zero
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-                if (available.y > 0) move(available.y) else Offset.Zero
-        }
-    }
     val showHome = home != null && !state.searchActive && !state.selectionMode
+    val folderPage = home == null && !state.searchActive
     val showingFavorites = showHome && shortcuts
     BackHandler(enabled = showingFavorites) { shortcuts = false }
+
+    if (home != null) {
+        var adding by rememberSaveable { mutableStateOf(false) }
+        DisposableEffect(chrome) {
+            val open = { adding = true }
+            chrome.onAdd = open
+            // The next space's page may already have taken over while this one slides out.
+            onDispose { if (chrome.onAdd === open) chrome.onAdd = null }
+        }
+        if (adding) AddSheet(actions) { adding = false }
+    }
 
     LaunchedEffect(dragState, state.viewMode) {
         snapshotFlow { dragState.edgeSpeed }.collectLatest { speed ->
@@ -216,76 +215,73 @@ internal fun BrowserContent(
         }
     }
 
+    val scrolled by remember(state.viewMode) {
+        derivedStateOf {
+            if (state.viewMode == ViewMode.List) listState.firstVisibleItemIndex > 0 else gridState.firstVisibleItemIndex > 0
+        }
+    }
+    val tint = pageTint(state)
+    val covers = if (folderPage) peeks?.known(state.location)?.covers.orEmpty() else emptyList()
+    val page = when {
+        home != null -> Modifier.pageGlow()
+        folderPage -> Modifier.folderBackdrop(tint, covers.firstOrNull())
+        else -> Modifier.background(MaterialTheme.colorScheme.background)
+    }
     Scaffold(
-        modifier = if (state.searchActive && !state.selectionMode) modifier.navigationBarsPadding() else modifier,
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = modifier.then(page).then(if (state.searchActive && !state.selectionMode) Modifier.navigationBarsPadding() else Modifier),
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             when {
                 state.selectionMode -> SelectionTopBar(state, actions)
                 state.searchActive -> SearchTopBar(state, actions)
-                home != null -> SkyHeader(home, actions, compact, skyHeight, 1f - collapsed) { collapse.move(it) }
-                else -> NormalTopBar(state, actions)
+                home != null -> HomeHeader(home, actions, compact)
+                else -> FolderTopBar(state, actions, scrolled)
             }
         },
         bottomBar = {
             if (state.selectionMode) SelectionActionBar(state, actions)
+            else if (folderPage && state.lockedVault == null) FolderToolbar(state, actions, tint, covers)
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(snackbarHostState, if (showHome) Modifier.padding(bottom = chrome.dockInset) else Modifier) },
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
-                if (showHome) {
-                    home.error?.let { InfoBanner(YunxiaIcons.Warning, it, action = YxAction("重试", home.onRefresh)) }
-                } else if (!state.searchActive && !state.selectionMode) {
-                    val crumbs = state.location.crumbs
-                    Breadcrumbs(
-                        items = crumbs.mapIndexed { i, l -> if (i == 0) l.bucket.name else l.displayName },
-                        onClick = { i -> if (i < crumbs.lastIndex) actions.onNavigate(crumbs[i]) },
-                        onLongClick = { pathEditOpen = true },
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
+        // Content continues behind the floating bars and ends above them.
+        val inset = padding.calculateBottomPadding() + (if (showHome) chrome.dockInset else 0.dp) + 16.dp
+        Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize()) {
+            if (showHome) {
+                home.error?.let {
+                    InfoBanner(YunxiaIcons.Warning, it, Modifier.padding(horizontal = 18.dp), action = YxAction("重试", home.onRefresh))
                 }
-                if (!state.searchActive) vaultStrip(state.vault)?.let { VaultStripBar(it, actions) }
-                if (!state.searchActive && state.lockedVault == null) undecryptableNotice(state.undecryptableCount)?.let {
-                    InfoBanner(
-                        icon = YunxiaIcons.Info, text = it, tone = app.yunxia.core.designsystem.component.BadgeTone.Neutral,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-                if (!state.searchActive && !state.selectionMode && state.lockedVault == null) FilterBar(state, actions, showHome, showingFavorites) {
-                    shortcuts = it
-                    collapsed = 0f
-                }
-                if (!state.searchActive && !showingFavorites && showPartialSortHint(state.sort, state.hasMore) && !state.initialLoading) {
-                    InfoBanner(
-                        icon = YunxiaIcons.Info,
-                        text = partialSortHint(state.sort, state.loadedCount),
-                        tone = app.yunxia.core.designsystem.component.BadgeTone.Neutral,
-                        action = YxAction(if (state.loadingAll) "加载中…" else "加载全部") { if (!state.loadingAll) actions.onLoadAll() },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-                PullToRefreshBox(
-                    isRefreshing = state.refreshing,
-                    onRefresh = { actions.onRefresh(); home?.onRefresh?.invoke() },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                ) {
-                    // Expand the header before handing leftover downward motion to pull-to-refresh.
-                    Box(Modifier.fillMaxSize().then(if (showHome) Modifier.nestedScroll(collapse) else Modifier)) {
-                        if (state.searchActive) {
-                            val thumbPx = with(density) { 44.dp.roundToPx() }
-                            FileList(state, actions, thumbnails.takeIf { state.showThumbnails }, thumbPx, listState, dragState)
-                        } else {
-                            AnimatedContent(
-                                targetState = showingFavorites,
-                                transitionSpec = { slidePanes(if (targetState) SlideDirection.Start else SlideDirection.End) },
-                                label = "Files and favorites",
-                            ) { favorites ->
-                                if (favorites && home != null) ShortcutList(home, actions) { shortcuts = false }
-                                else BrowserBody(state, actions, thumbnails, listState, gridState, dragState, now)
+                HomeBar(state, actions, showingFavorites) { shortcuts = it }
+            }
+            if (home != null && !showingFavorites) Notices(state, actions)
+            PullToRefreshBox(
+                isRefreshing = state.refreshing,
+                onRefresh = { peeks?.refresh(); actions.onRefresh(); home?.onRefresh?.invoke() },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                if (state.searchActive) {
+                    val thumbPx = with(density) { 44.dp.roundToPx() }
+                    FileList(state, actions, thumbnails.takeIf { state.showThumbnails }, thumbPx, listState, dragState, inset)
+                } else {
+                    val heading: (@Composable () -> Unit)? = if (home != null) null else {
+                        {
+                            Column {
+                                FolderHeading(state, actions) { pathEditOpen = true }
+                                Notices(state, actions)
                             }
                         }
+                    }
+                    AnimatedContent(
+                        targetState = showingFavorites,
+                        transitionSpec = { slidePanes(if (targetState) SlideDirection.Start else SlideDirection.End) },
+                        label = "Files and favorites",
+                    ) { favorites ->
+                        if (favorites && home != null) ShortcutList(home, actions, inset) { shortcuts = false }
+                        else BrowserBody(
+                            state, actions, thumbnails, peeks, listState, gridState, dragState, now, inset, heading, home,
+                        )
                     }
                 }
             }
@@ -302,28 +298,67 @@ internal fun BrowserContent(
     }
 }
 
+/** Vault state and other facts that change how the files below should be read. */
+@Composable
+private fun Notices(state: BrowserUiState, actions: BrowserActions) {
+    vaultStrip(state.vault)?.let { VaultStripBar(it, actions) }
+    if (state.lockedVault == null) undecryptableNotice(state.undecryptableCount)?.let {
+        InfoBanner(
+            icon = YunxiaIcons.Info, text = it, tone = app.yunxia.core.designsystem.component.BadgeTone.Neutral,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+        )
+    }
+    if (showPartialSortHint(state.sort, state.hasMore) && !state.initialLoading) {
+        InfoBanner(
+            icon = YunxiaIcons.Info,
+            text = partialSortHint(state.sort, state.loadedCount),
+            tone = app.yunxia.core.designsystem.component.BadgeTone.Neutral,
+            action = YxAction(if (state.loadingAll) "加载中…" else "加载全部") { if (!state.loadingAll) actions.onLoadAll() },
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+        )
+    }
+}
+
 @Composable
 private fun BrowserBody(
     state: BrowserUiState,
     actions: BrowserActions,
     thumbnails: ThumbnailSource?,
+    peeks: FolderPeeks?,
     listState: LazyListState,
     gridState: LazyGridState,
     dragState: DragSelectState,
     now: Long,
+    inset: Dp,
+    heading: (@Composable () -> Unit)?,
+    home: StorageHome?,
 ) {
     val density = LocalDensity.current
     val listThumbPx = remember(density) { (44 * density.density).toInt() }
-    val gridThumbPx = remember(density, state.gridColumns) {
-        // Round up to a multiple of 64 so the same cache key serves nearby cell sizes.
-        val cell = (density.density * 360f / state.gridColumns).toInt()
-        ((cell + 63) / 64) * 64
-    }
     val thumbs = if (state.showThumbnails) thumbnails else null
-    val showSkeleton = state.initialLoading
+    val hero: (@Composable () -> Unit)? = home?.backup?.takeIf { !state.selectionMode }?.let { ui -> { HomeBackup(ui, home.onOpenBackup) } }
+    val listed = state.lockedVault == null && !state.initialLoading && (state.items.isNotEmpty() || state.uploads.isNotEmpty())
+    if (listed) {
+        AnimatedContent(state.viewMode, transitionSpec = { changeLayout() }, label = "File layout") { mode ->
+            if (mode == ViewMode.List) FileList(state, actions, thumbs, listThumbPx, listState, dragState, inset, heading ?: hero)
+            else FileGrid(state, actions, thumbs, peeks, gridState, dragState, now, inset, heading ?: hero)
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        // A locked vault introduces itself.
+        (heading ?: hero)?.takeIf { state.lockedVault == null }?.let { top -> Box(Modifier.padding(horizontal = if (heading == null) 18.dp else 0.dp)) { top() } }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = inset)) { BodyMessage(state, actions) }
+    }
+}
+
+/** Everything a folder can show instead of files. */
+@Composable
+private fun BodyMessage(state: BrowserUiState, actions: BrowserActions) {
     when {
-        state.lockedVault != null -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-            // The view model reloads by itself when the vault unlocks; refreshing here too would list twice.
+        state.lockedVault != null -> {
+            // The panel scrolls by itself; a second scroll container around it would crash. The view model
+            // reloads when the vault unlocks, so refreshing here too would list twice.
             val locked = state.lockedVault
             VaultUnlockPanel(
                 locked, onUnlocked = {}, onForgotten = actions.onBack,
@@ -332,7 +367,7 @@ private fun BrowserBody(
                 },
             )
         }
-        showSkeleton -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SkeletonRow(count = 9) }
+        state.initialLoading -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SkeletonRow(count = 9) }
         state.isFavorite && state.missingFolder && state.items.isEmpty() -> ScrollableCenter {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 EmptyState(YunxiaIcons.Folder, "原路径已失效", "文件夹可能已移动或删除。常用记录仍会保留。",
@@ -353,18 +388,18 @@ private fun BrowserBody(
                 icon = if (e.kind == ErrorKind.AccessDenied || e.kind == ErrorKind.VaultLocked) YunxiaIcons.Lock else YunxiaIcons.Warning,
             )
         }
-        state.items.isEmpty() && state.uploads.isEmpty() && state.hasMore -> ScrollableCenter {
+        state.hasMore -> ScrollableCenter {
             if (state.loadingMore) LoadingFooter(true, actions.onLoadMore)
             else EmptyState(
                 YunxiaIcons.Filter, "已加载的文件中没有匹配项", "当前目录还有文件尚未加载。",
                 action = YxAction("加载更多", actions.onLoadMore),
             )
         }
-        state.items.isEmpty() && state.uploads.isEmpty() -> ScrollableCenter {
+        else -> ScrollableCenter {
             if (state.filter != TypeFilter.All) {
                 EmptyState(
                     YunxiaIcons.Filter, "没有${state.filter.label}",
-                    "这个文件夹里没有符合条件的${if (state.hasMore) "已加载" else ""}文件。",
+                    "这个文件夹里没有符合条件的文件。",
                     action = YxAction("显示全部") { actions.onSetFilter(TypeFilter.All) },
                 )
             } else {
@@ -374,11 +409,16 @@ private fun BrowserBody(
                 )
             }
         }
-        else -> AnimatedContent(state.viewMode, transitionSpec = { changeLayout() }, label = "File layout") { mode ->
-            if (mode == ViewMode.List) FileList(state, actions, thumbs, listThumbPx, listState, dragState)
-            else FileGrid(state, actions, thumbs, gridThumbPx, gridState, dragState, now)
-        }
     }
+}
+
+@Composable
+private fun HomeBackup(ui: BackupCardUi, onOpen: () -> Unit) {
+    // On a wide window the folder keeps its size instead of filling the screen.
+    BackupFolder(
+        "手机备份", ui.stateText, ui.progress, ui.running, rememberDevicePhotos(refresh = ui.running), onOpen,
+        Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(bottom = 14.dp), attention = ui.attention,
+    )
 }
 
 @Composable
@@ -396,6 +436,8 @@ private fun FileList(
     thumbPx: Int,
     listState: LazyListState,
     dragState: DragSelectState,
+    inset: Dp,
+    heading: (@Composable () -> Unit)? = null,
 ) {
     PrefetchOnScroll(
         snapshot = { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index to listState.layoutInfo.totalItemsCount },
@@ -416,9 +458,10 @@ private fun FileList(
             currentSelection = { state.selection },
             onSelectionChange = actions.onSetSelection,
         ),
-        contentPadding = PaddingValues(bottom = 12.dp),
+        contentPadding = PaddingValues(bottom = inset),
     ) {
         if (state.searchActive) searchSections(state, actions)
+        if (heading != null) item(key = "heading") { heading() }
         items(state.uploads, key = { "u:" + it.id }) { task ->
             UploadRow(task, onPauseResume = { actions.onPauseResume(task) })
         }
@@ -460,62 +503,97 @@ private fun FileList(
     }
 }
 
+private val GridSide = 18.dp
+private val GridGap = 9.dp
+
 @Composable
 private fun FileGrid(
     state: BrowserUiState,
     actions: BrowserActions,
     thumbnails: ThumbnailSource?,
-    thumbPx: Int,
+    peeks: FolderPeeks?,
     gridState: LazyGridState,
     dragState: DragSelectState,
     now: Long,
+    inset: Dp,
+    heading: (@Composable () -> Unit)?,
 ) {
     PrefetchOnScroll(
         snapshot = { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index to gridState.layoutInfo.totalItemsCount },
         enabled = state.hasMore && state.viewMode == ViewMode.Grid,
         onNearEnd = actions.onLoadMore,
     )
-    val densityForGrid = LocalDensity.current.fontScale
     val sections = remember(state.items, state.sort) { buildSections(state.items, state.sort, now) }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(if (densityForGrid > 1.25f) minOf(2, state.gridColumns) else state.gridColumns),
-        state = gridState,
-        modifier = Modifier.fillMaxSize().dragSelect(
-            state = dragState,
-            keyAt = { pos ->
-                gridState.layoutInfo.visibleItemsInfo.firstOrNull { cell ->
-                    pos.x >= cell.offset.x && pos.x < cell.offset.x + cell.size.width &&
-                        pos.y >= cell.offset.y && pos.y < cell.offset.y + cell.size.height
-                }?.let { isSelectableKey(it.key) }
-            },
-            orderedKeys = { state.items.map { it.selectionKey() } },
-            currentSelection = { state.selection },
-            onSelectionChange = actions.onSetSelection,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
-    ) {
-        gridItems(state.uploads, key = { "u:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { task ->
-            UploadRow(task, onPauseResume = { actions.onPauseResume(task) })
+    val largeText = LocalDensity.current.fontScale > 1.25f
+    // Where this folder's photos stood before it was opened, so they can fly from there.
+    val turns = remember(state.location, peeks?.known(state.location)) {
+        val covers = peeks?.known(state.location)?.covers.orEmpty()
+        covers.withIndex().associate { (i, cover) -> cover.id to printTurn(i, covers.size) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        val units = if (wide) GRID_UNITS * 2 else GRID_UNITS
+        val unit = (maxWidth - GridSide * 2 - GridGap * (units - 1)) / units
+        fun span(n: Int) = unit * n + GridGap * (n - 1)
+        val density = LocalDensity.current
+        fun pixels(size: Dp): Int {
+            // Round up so neighbouring sizes share one cached thumbnail. The extra covers cropping.
+            val px = with(density) { (size * 1.3f).roundToPx() }
+            return (((px + 63) / 64) * 64).coerceAtMost(768)
         }
-        sections.forEach { section ->
-            if (state.sort.field == SortField.Modified) item(key = section.key, span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    section.title, style = MaterialTheme.typography.titleSmall, color = YunxiaTheme.colors.mutedText,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(units),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().dragSelect(
+                state = dragState,
+                keyAt = { pos ->
+                    val x = pos.x - with(density) { GridSide.toPx() }
+                    gridState.layoutInfo.visibleItemsInfo.firstOrNull { cell ->
+                        x >= cell.offset.x && x < cell.offset.x + cell.size.width &&
+                            pos.y >= cell.offset.y && pos.y < cell.offset.y + cell.size.height
+                    }?.let { isSelectableKey(it.key) }
+                },
+                orderedKeys = { state.items.map { it.selectionKey() } },
+                currentSelection = { state.selection },
+                onSelectionChange = actions.onSetSelection,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(GridGap),
+            verticalArrangement = Arrangement.spacedBy(GridGap),
+            contentPadding = PaddingValues(start = GridSide, end = GridSide, bottom = inset),
+        ) {
+            if (heading != null) item(key = "heading", span = { GridItemSpan(maxLineSpan) }) {
+                // The page heading brings its own margins; undo the grid's.
+                Box(Modifier.layout { measurable, constraints ->
+                    val side = GridSide.roundToPx()
+                    val placed = measurable.measure(constraints.copy(
+                        minWidth = constraints.maxWidth + 2 * side, maxWidth = constraints.maxWidth + 2 * side,
+                    ))
+                    layout(constraints.maxWidth, placed.height) { placed.place(-side, 0) }
+                }.padding(horizontal = if (state.location.prefix.isEmpty()) GridSide else 0.dp)) { heading() }
             }
-            gridItems(section.items, key = { it.selectionKey() }) { item ->
-                val key = item.selectionKey()
-                GridCell(
-                    actions = actions, favorite = item is FileItem.Folder && item.location in state.favoriteLocations,
-                    item = item, thumbnails = thumbnails, thumbPx = thumbPx,
-                    vaultRoot = item is FileItem.Folder && item.location in state.vaultRoots,
-                    vaultMenu = !state.searchActive && !state.pickingShare && state.vault == null,
-                    plain = !state.searchActive && isPlainInVault(item, state.vault),
-                    selected = key in state.selection, selectionMode = state.selectionMode,
-                    onClick = {
+            gridItems(state.uploads, key = { "u:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { task ->
+                UploadRow(task, onPauseResume = { actions.onPauseResume(task) })
+            }
+            sections.forEach { section ->
+                val folders = section.items.firstOrNull() is FileItem.Folder
+                if (state.sort.field == SortField.Modified && !folders) item(key = section.key, span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        section.title, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp, bottom = 4.dp),
+                    )
+                }
+                val sizes = if (folders) emptyList()
+                else if (largeText) List(section.items.size) { CellSize.Half }
+                else if (wide) List(section.items.size) { CellSize.Square }
+                else gridRhythm(section.items)
+                gridItemsIndexed(
+                    section.items, key = { _, item -> item.selectionKey() },
+                    span = { i, _ -> GridItemSpan(if (folders) GRID_UNITS / 2 else sizes[i].span) },
+                ) { i, item ->
+                    val key = item.selectionKey()
+                    val selected = key in state.selection
+                    val plain = isPlainInVault(item, state.vault)
+                    val click = {
                         if (!dragState.suppressClicks) {
                             if (state.selectionMode) actions.onToggleSelection(key)
                             else when (item) {
@@ -523,12 +601,42 @@ private fun FileGrid(
                                 is FileItem.File -> if (isPreviewable(item)) actions.onOpenPreview(item) else actions.onOpenDetail(item)
                             }
                         }
-                    },
-                )
+                    }
+                    when (item) {
+                        is FileItem.Folder -> {
+                            val vaultRoot = item.location in state.vaultRoots
+                            FolderCard(
+                                item, i, rememberPeek(item, peeks, state.showThumbnails), selected, state.selectionMode, click,
+                                // Every second folder hangs a little lower, like tabs in a drawer.
+                                Modifier.fillMaxWidth().padding(top = if (i % 2 == 1) 22.dp else 0.dp),
+                                vaultRoot = vaultRoot, unlocked = item.location in state.unlockedRoots, plain = plain,
+                            ) {
+                                FolderMore(
+                                    item, item.location in state.favoriteLocations, { actions.onToggleFavorite(item.location) }, actions = actions,
+                                    vaultMenu = !state.pickingShare && state.vault == null, ink = folderTint(item, vaultRoot).subInk,
+                                )
+                            }
+                        }
+                        is FileItem.File -> {
+                            val size = sizes[i]
+                            val width = span(size.span)
+                            val height = when (size) {
+                                CellSize.Square -> width
+                                CellSize.Half -> width * .9f
+                                CellSize.Large, CellSize.Tall -> span(CellSize.Large.span) * .92f
+                            }
+                            FileCell(
+                                item, size, thumbnails, pixels(maxOf(width, height)), selected, state.selectionMode, plain, click,
+                                onMore = { actions.onOpenDetail(item) }, Modifier.fillMaxWidth().height(height),
+                                turn = turns[photoKey(item)] ?: 0f,
+                            )
+                        }
+                    }
+                }
             }
-        }
-        if (state.loadingMore || state.hasMore) {
-            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { LoadingFooter(state.loadingMore, actions.onLoadMore) }
+            if (state.loadingMore || state.hasMore) {
+                item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { LoadingFooter(state.loadingMore, actions.onLoadMore) }
+            }
         }
     }
 }
@@ -561,44 +669,6 @@ internal fun isPreviewable(file: FileItem.File): Boolean = when (file.kind) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NormalTopBar(state: BrowserUiState, actions: BrowserActions) {
-    var menu by remember { mutableStateOf(false) }
-    TopAppBar(
-        title = { Text(if (state.pickingShare) "选择要分享的文件" else state.location.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        navigationIcon = {
-            IconButton(onClick = actions.onBack) { Icon(YunxiaIcons.Back, "返回") }
-        },
-        actions = {
-            IconButton(onClick = { actions.onSearch() }) { Icon(YunxiaIcons.Search, "在文件夹内搜索") }
-            if (state.pickingShare || state.lockedVault != null) return@TopAppBar
-            AddMenu(actions, createVault = canCreateVaultHere(state.vault != null, state.searchActive, state.pickingShare))
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(YunxiaIcons.More, "更多") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("新建文件夹") },
-                        leadingIcon = { Icon(YunxiaIcons.FolderPlus, null) },
-                        onClick = { menu = false; actions.onShowNewFolder() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("刷新") },
-                        leadingIcon = { Icon(YunxiaIcons.Refresh, null) },
-                        onClick = { menu = false; actions.onRefresh() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (state.isFavorite) "取消常用" else "收藏此文件夹") },
-                        leadingIcon = { Icon(YunxiaIcons.Star, null) },
-                        onClick = { menu = false; actions.onToggleFavorite(state.location) },
-                    )
-                }
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun SelectionTopBar(state: BrowserUiState, actions: BrowserActions) {
     val allSelected = state.items.isNotEmpty() && state.selection.containsAll(state.items.map { it.selectionKey() })
     TopAppBar(
@@ -614,14 +684,14 @@ private fun SelectionTopBar(state: BrowserUiState, actions: BrowserActions) {
                 Icon(YunxiaIcons.SelectAll, if (allSelected) "取消全选" else "全选")
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchTopBar(state: BrowserUiState, actions: BrowserActions) {
-    Box(Modifier.background(MaterialTheme.colorScheme.surface).windowInsetsPaddingTop().padding(horizontal = 8.dp, vertical = 8.dp)) {
+    Box(Modifier.windowInsetsPaddingTop().padding(horizontal = 8.dp, vertical = 8.dp)) {
         PillSearchField(
             value = state.query,
             onValueChange = actions.onQuery,
@@ -642,73 +712,68 @@ private fun SearchTopBar(state: BrowserUiState, actions: BrowserActions) {
 private fun Modifier.windowInsetsPaddingTop(): Modifier =
     this.windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
 
+/** All files or favourites, and how the files are shown. */
 @Composable
-private fun FilterBar(
-    state: BrowserUiState, actions: BrowserActions, home: Boolean, shortcuts: Boolean, onTab: (Boolean) -> Unit,
-) {
+private fun HomeBar(state: BrowserUiState, actions: BrowserActions, shortcuts: Boolean, onTab: (Boolean) -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            GalleryTab(if (state.filter == TypeFilter.All) "全部文件" else state.filter.label, !shortcuts) {
+                if (!shortcuts && state.filter != TypeFilter.All) actions.onSetFilter(TypeFilter.All)
+                onTab(false)
+            }
+            GalleryTab("常用", shortcuts) { onTab(true) }
+        }
+        if (!shortcuts) {
+            SortButton(state, actions, ink)
+            ViewButton(state, actions, ink)
+        }
+    }
+}
+
+@Composable
+internal fun SortButton(state: BrowserUiState, actions: BrowserActions, ink: Color) {
     var sortMenu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = if (home) 53.dp else 60.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (home) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                GalleryTab(if (state.filter == TypeFilter.All) "全部文件" else state.filter.label, !shortcuts) {
-                    if (!shortcuts && state.filter != TypeFilter.All) actions.onSetFilter(TypeFilter.All)
-                    onTab(false)
-                }
-                GalleryTab("常用", shortcuts) { onTab(true) }
-            }
-        } else {
-            val label = when {
-                state.filter != TypeFilter.All -> state.filter.label + "  ×"
-                state.initialLoading || state.error != null -> ""
-                state.hasMore -> "已加载 ${state.loadedCount} 项"
-                else -> "${state.loadedCount} 项"
-            }
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = YunxiaTheme.colors.mutedText,
-                modifier = Modifier.weight(1f).padding(start = 24.dp).then(
-                    if (state.filter == TypeFilter.All) Modifier
-                    else Modifier.clickable(onClickLabel = "清除筛选") { actions.onSetFilter(TypeFilter.All) }.padding(vertical = 12.dp)
-                ))
+    Box {
+        val dir = if (state.sort.ascending) "升序" else "降序"
+        IconButton(onClick = { sortMenu = true }) {
+            Icon(YunxiaIcons.Sort, "筛选与排序：${sortFieldLabel(state.sort.field)}，$dir", tint = ink)
         }
-        if (shortcuts) return@Row
-        Box {
-            val dir = if (state.sort.ascending) "升序" else "降序"
-            IconButton(onClick = { sortMenu = true }) {
-                Icon(YunxiaIcons.Sort, "筛选与排序：${sortFieldLabel(state.sort.field)}，$dir", tint = MaterialTheme.colorScheme.onSurface)
+        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+            TypeFilter.entries.forEach { type ->
+                DropdownMenuItem(
+                    text = { Text(if (type == TypeFilter.All) "全部文件" else type.label) },
+                    trailingIcon = { if (state.filter == type) Icon(YunxiaIcons.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                    onClick = { sortMenu = false; actions.onSetFilter(type) },
+                )
             }
-            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                TypeFilter.entries.forEach { type ->
-                    DropdownMenuItem(
-                        text = { Text(if (type == TypeFilter.All) "全部文件" else type.label) },
-                        trailingIcon = { if (state.filter == type) Icon(YunxiaIcons.Check, null, tint = MaterialTheme.colorScheme.primary) },
-                        onClick = { sortMenu = false; actions.onSetFilter(type) },
-                    )
-                }
-                HorizontalDivider()
-                SortField.entries.forEach { field ->
-                    val on = state.sort.field == field
-                    DropdownMenuItem(
-                        text = { Text(sortFieldLabel(field)) },
-                        leadingIcon = { if (on) Icon(YunxiaIcons.Check, null, tint = MaterialTheme.colorScheme.primary) else Box(Modifier.size(24.dp)) },
-                        trailingIcon = if (on) {
-                            { Text(dir, style = MaterialTheme.typography.labelMedium, color = YunxiaTheme.colors.mutedText) }
-                        } else null,
-                        onClick = {
-                            sortMenu = false
-                            actions.onSetSort(if (on) state.sort.copy(ascending = !state.sort.ascending) else defaultOrder(field))
-                        },
-                    )
-                }
+            HorizontalDivider()
+            SortField.entries.forEach { field ->
+                val on = state.sort.field == field
+                DropdownMenuItem(
+                    text = { Text(sortFieldLabel(field)) },
+                    leadingIcon = { if (on) Icon(YunxiaIcons.Check, null, tint = MaterialTheme.colorScheme.primary) else Box(Modifier.size(24.dp)) },
+                    trailingIcon = if (on) {
+                        { Text(dir, style = MaterialTheme.typography.labelMedium, color = YunxiaTheme.colors.mutedText) }
+                    } else null,
+                    onClick = {
+                        sortMenu = false
+                        actions.onSetSort(if (on) state.sort.copy(ascending = !state.sort.ascending) else defaultOrder(field))
+                    },
+                )
             }
         }
-        val grid = state.viewMode == ViewMode.Grid
-        IconButton(onClick = { actions.onSetViewMode(if (grid) ViewMode.List else ViewMode.Grid) }) {
-            Icon(
-                if (grid) YunxiaIcons.List else YunxiaIcons.Grid,
-                if (grid) "切换为列表" else "切换为网格",
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+    }
+}
+
+@Composable
+internal fun ViewButton(state: BrowserUiState, actions: BrowserActions, ink: Color) {
+    val grid = state.viewMode == ViewMode.Grid
+    IconButton(onClick = { actions.onSetViewMode(if (grid) ViewMode.List else ViewMode.Grid) }) {
+        Icon(if (grid) YunxiaIcons.List else YunxiaIcons.Grid, if (grid) "切换为列表" else "切换为网格", tint = ink)
     }
 }
 
@@ -721,7 +786,9 @@ private fun SelectionActionBar(state: BrowserUiState, actions: BrowserActions) {
     val singleFolder = selected.singleOrNull() as? FileItem.Folder
     val links = linkAvailability(selected)
     val blocked = linkBlockedReason(links, mixed = selected.any { !it.isEncrypted() })
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+    Surface(
+        color = YunxiaTheme.colors.card, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 14.dp,
+    ) {
       Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
         if (blocked != null) Text(
             blocked, style = MaterialTheme.typography.bodySmall, color = YunxiaTheme.colors.mutedText,
@@ -741,6 +808,13 @@ private fun SelectionActionBar(state: BrowserUiState, actions: BrowserActions) {
                         enabled = onlyFiles,
                         onClick = { more = false; actions.onPickSelection(false) },
                     )
+                    (selected.singleOrNull() as? FileItem.File)?.let { file ->
+                        DropdownMenuItem(
+                            text = { Text("属性") },
+                            leadingIcon = { Icon(YunxiaIcons.Info, null) },
+                            onClick = { more = false; actions.onClearSelection(); actions.onOpenDetail(file) },
+                        )
+                    }
                     selected.singleOrNull()?.let { item ->
                         DropdownMenuItem(
                             text = { Text("重命名") },

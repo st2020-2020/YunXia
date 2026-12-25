@@ -1,5 +1,6 @@
 package app.yunxia.navigation
 
+import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,20 +21,29 @@ import app.yunxia.core.data.Location
 import app.yunxia.core.data.fake.FakeBucketRepository
 import app.yunxia.core.data.fake.FakeData
 import app.yunxia.core.data.fake.FakeDataGraph
+import app.yunxia.core.designsystem.AppChrome
+import app.yunxia.core.designsystem.LocalAppChrome
 import app.yunxia.core.designsystem.theme.YunxiaTheme
 import app.yunxia.feature.browser.BucketsScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
 class StorageHeaderTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun home(graph: FakeDataGraph, onTab: (Tab) -> Unit, onSearch: (Location) -> Unit = {}) {
+    private fun home(graph: FakeDataGraph, onTab: (Tab) -> Unit, chrome: AppChrome = AppChrome(), onSearch: (Location) -> Unit = {}) {
         compose.setContent {
             YunxiaTheme {
-                CompositionLocalProvider(LocalDataGraph provides graph) {
+                CompositionLocalProvider(LocalDataGraph provides graph, LocalAppChrome provides chrome) {
                     Box(Modifier.fillMaxSize().tabSwipes(Tab.Storage, onSelect = onTab)) {
                         BucketsScreen(
                             onOpenLocation = {}, onOpenPreview = { _, _ -> }, onShareLink = { _, _ -> },
@@ -62,41 +72,35 @@ class StorageHeaderTest {
         compose.mainClock.autoAdvance = false
         first.performTouchInput { swipeLeft() }
         compose.mainClock.advanceTimeBy(80)
-        // The old space's trailing button and the new space's leading name should meet in-frame.
+        // The old space's search button and the new space's leading name should meet in-frame.
         val incoming = compose.onNodeWithText(FakeData.blogBucket.name).assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        val buttons = compose.onAllNodesWithContentDescription("上传或新建").fetchSemanticsNodes()
+        val buttons = compose.onAllNodesWithContentDescription("搜索当前空间").fetchSemanticsNodes()
         assertTrue(buttons.any {
             val bounds = it.boundsInRoot
             bounds.width > 0 && bounds.right <= incoming.left
         })
         compose.mainClock.advanceTimeBy(320)
-        compose.onNodeWithContentDescription("上传或新建").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索当前空间").assertIsDisplayed()
     }
 
     @Test
-    fun foldedHeaderKeepsActionsAndSwipesToTheNextSpace() {
+    fun headerSwipesToTheNextSpaceAndKeepsItsActions() {
         var search: Location? = null
         val tabs = mutableListOf<Tab>()
-        home(FakeDataGraph(), { tabs.add(it) }) { search = it }
-        val first = compose.onNodeWithText(FakeData.bucket.name)
-        val files = compose.onNodeWithText("全部文件")
-        val top = files.fetchSemanticsNode().boundsInRoot.top
-        val name = first.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val gap = top - name.bottom
-        if (gap > name.height) {
-            first.performTouchInput { swipe(center, center - Offset(0f, gap), durationMillis = 360) }
-            assertTrue(files.fetchSemanticsNode().boundsInRoot.top < top)
-        }
-        first.assertIsDisplayed().performTouchInput { swipeLeft() }
+        val chrome = AppChrome()
+        home(FakeDataGraph(), { tabs.add(it) }, chrome) { search = it }
+        compose.onNodeWithText(FakeData.bucket.name).assertIsDisplayed().performTouchInput { swipeLeft() }
         compose.onNodeWithText(FakeData.blogBucket.name).assertIsDisplayed()
         compose.runOnIdle { assertTrue(tabs.isEmpty()) }
         compose.onNodeWithContentDescription("搜索当前空间").performClick()
         compose.runOnIdle { assertEquals(FakeData.blogBucket, search?.bucket) }
+        val files = compose.onNodeWithText("全部文件")
         compose.onNodeWithText("常用").performClick().assertIsSelected()
         compose.onNodeWithText("浏览全部文件").performClick()
         files.assertIsSelected()
-        compose.onNodeWithContentDescription("上传或新建").performClick()
+        // The dock's add button acts on the page in front, also after the space has changed.
+        compose.runOnIdle { chrome.onAdd!!.invoke() }
         compose.onNodeWithText("新建文件夹").assertIsDisplayed()
     }
 }

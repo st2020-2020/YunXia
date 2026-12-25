@@ -439,7 +439,9 @@ private fun PickerList(
 /** Compact 「已锁定」 state: unlock right here, or (another account's upload target) a hint. */
 @Composable
 private fun LockedVaultNotice(vault: Vault, readOnly: Boolean, onForgotten: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+    // The unlock panel scrolls by itself and must not sit in a second scroll container.
+    val scroll = if (readOnly) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(Modifier.fillMaxSize().then(scroll), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         Row(
             Modifier.padding(top = 24.dp, bottom = 8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,

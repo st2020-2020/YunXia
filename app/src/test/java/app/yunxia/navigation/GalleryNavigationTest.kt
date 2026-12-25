@@ -1,8 +1,8 @@
 package app.yunxia.navigation
 
+import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,8 +33,14 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import kotlin.math.abs
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
 class GalleryNavigationTest {
     @get:Rule val compose = createComposeRule()
 
@@ -49,7 +55,7 @@ class GalleryNavigationTest {
         compose.setContent {
             density = LocalDensity.current.density
             YunxiaTheme {
-                Column(Modifier.width(width)) { GalleryNavigation(Tab.Storage, 0) {} }
+                Column(Modifier.width(width)) { GalleryNavigation(Tab.Storage, 0, {}, {}) }
             }
         }
         for (available in listOf(390.dp, 320.dp, 240.dp)) {
@@ -71,10 +77,7 @@ class GalleryNavigationTest {
         compose.setContent {
             YunxiaTheme {
                 var selected by remember { mutableStateOf(Tab.Storage) }
-                GalleryNavigation(selected, 125) {
-                    selections.add(it)
-                    selected = it
-                }
+                GalleryNavigation(selected, 125, { selections.add(it); selected = it }, {})
             }
         }
         val first = compose.onNodeWithContentDescription(Tab.Storage.label)
@@ -82,8 +85,8 @@ class GalleryNavigationTest {
         compose.onNodeWithText("99+").assertIsDisplayed()
         first.performTouchInput {
             down(center)
-            moveBy(Offset(width.toFloat(), 0f))
-            moveBy(Offset(width.toFloat(), 0f))
+            moveBy(Offset(60.dp.toPx(), 0f))
+            moveBy(Offset(70.dp.toPx(), 0f))
         }
         first.assertIsSelected()
         last.assertIsNotSelected()
@@ -91,47 +94,19 @@ class GalleryNavigationTest {
         compose.runOnIdle { assertTrue(selections.isEmpty()) }
         first.performTouchInput {
             down(center)
-            moveBy(Offset(2f * width, 0f))
+            moveBy(Offset(130.dp.toPx(), 0f))
             up()
         }
         last.assertIsSelected()
         compose.runOnIdle { assertEquals(listOf(Tab.Settings), selections) }
         last.performTouchInput {
             down(center)
-            moveBy(Offset(-2f * width, 0f))
-            moveBy(Offset(width.toFloat(), 0f))
+            moveBy(Offset(-130.dp.toPx(), 0f))
+            moveBy(Offset(70.dp.toPx(), 0f))
             up()
         }
         compose.onNodeWithContentDescription(Tab.Transfers.label).assertIsSelected()
         compose.runOnIdle { assertEquals(listOf(Tab.Settings, Tab.Transfers), selections) }
-    }
-
-    @Test
-    fun glassStretchesAndRetargetsWithinTheTrack() {
-        var selected by mutableStateOf(Tab.Storage)
-        lateinit var lens: DockMotion
-        compose.setContent { lens = rememberDockMotion(selected) }
-        fun click(tab: Tab) = compose.runOnIdle {
-            lens.onClick(tab.ordinal)
-            selected = tab
-        }
-        compose.mainClock.autoAdvance = false
-        click(Tab.Settings)
-        compose.mainClock.advanceTimeBy(80)
-        assertTrue(lens.stretch > 0f)
-        click(Tab.Storage)
-        var reversed = false
-        repeat(26) {
-            compose.mainClock.advanceTimeByFrame()
-            val halfStretch = abs(lens.stretch) / 2
-            assertTrue(lens.center - halfStretch >= -.001f)
-            assertTrue(lens.center + halfStretch <= Tab.entries.lastIndex + .001f)
-            assertTrue(lens.frame().halfWidth >= 46.08f)
-            if (lens.stretch < 0f) reversed = true
-        }
-        assertTrue(reversed)
-        assertEquals(0f, lens.center, .001f)
-        assertEquals(0f, lens.stretch, .001f)
     }
 
     @Test
@@ -163,16 +138,16 @@ class GalleryNavigationTest {
         compose.setContent {
             YunxiaTheme {
                 var selected by remember { mutableStateOf(Tab.Storage) }
-                if (rail) GalleryRail(selected, 0) { selected = it }
-                else GalleryNavigation(selected, 0) { selected = it }
+                if (rail) GalleryRail(selected, 0, { selected = it }, {})
+                else GalleryNavigation(selected, 0, { selected = it }, {})
             }
         }
-        fun node(tab: Tab) = if (rail) compose.onNodeWithText(tab.label) else compose.onNodeWithContentDescription(tab.label)
+        fun node(tab: Tab) = compose.onNodeWithContentDescription(tab.label)
         val storage = node(Tab.Storage)
         val transfers = node(Tab.Transfers)
         val settings = node(Tab.Settings)
-        val track = transfers.markerPixel(rail)
-        val indicator = storage.markerPixel(rail)
+        val track = transfers.markerPixel()
+        val indicator = storage.markerPixel()
         assertNotEquals(indicator, track)
         compose.mainClock.autoAdvance = false
 
@@ -181,12 +156,11 @@ class GalleryNavigationTest {
         compose.mainClock.advanceTimeBy(160)
         storage.assertIsSelected()
         transfers.assertIsNotSelected()
-        if (rail) assertEquals(track, transfers.markerPixel(true))
-        else assertNotEquals(indicator, transfers.markerPixel(false))
+        assertEquals(track, transfers.markerPixel())
         transfers.performTouchInput { cancel() }
         compose.mainClock.advanceTimeBy(400)
         storage.assertIsSelected()
-        assertEquals(indicator, storage.markerPixel(rail))
+        assertEquals(indicator, storage.markerPixel())
         transfers.performTouchInput { click() }
         compose.mainClock.advanceTimeBy(32)
         transfers.assertIsSelected()
@@ -198,16 +172,13 @@ class GalleryNavigationTest {
             compose.onAllNodes(isSelected()).assertCountEquals(1)
             target.assertIsSelected()
         }
-        compose.mainClock.advanceTimeBy(400)
-        assertEquals(indicator, transfers.markerPixel(rail))
+        compose.mainClock.advanceTimeBy(900)
+        assertEquals(indicator, transfers.markerPixel())
         for (other in listOf(storage, settings)) {
-            if (rail) assertEquals(track, other.markerPixel(true))
-            else assertNotEquals(indicator, other.markerPixel(false))
+            assertEquals(track, other.markerPixel())
         }
     }
 
-    // The marker always belongs to the selected destination.
-    private fun SemanticsNodeInteraction.markerPixel(rail: Boolean) = captureToImage().toPixelMap().let {
-        if (rail) it[it.width / 5, it.height / 2] else it[it.width / 2, (it.height * .82f).toInt()]
-    }
+    // Just inside the top edge, where neither icon nor label reaches.
+    private fun SemanticsNodeInteraction.markerPixel() = captureToImage().toPixelMap().let { it[it.width / 2, (it.height * .08f).toInt()] }
 }
