@@ -218,7 +218,8 @@ internal class DecryptServer(
     @Synchronized
     private fun ensureStarted(): ServerSocket {
         server?.takeIf { !it.isClosed }?.let { return it }
-        val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        // The address the URLs name. Not getLoopbackAddress(): on Android that is ::1, where 127.0.0.1 can't connect.
+        val socket = ServerSocket(0, 50, InetAddress.getByName(VaultUrls.HOST))
         val pool = Executors.newCachedThreadPool(DaemonThreads("vault-http"))
         server = socket
         executor = pool

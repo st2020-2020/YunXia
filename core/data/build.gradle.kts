@@ -18,6 +18,8 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Android's InetAddress.getLoopbackAddress() is always ::1; desktop JVMs pick 127.0.0.1 unless told otherwise.
+        unitTests.all { it.systemProperty("java.net.preferIPv6Addresses", "true") }
     }
 }
 
