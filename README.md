@@ -15,7 +15,7 @@
 </div>
 
 > [!NOTE]
-> **[0.8.0-beta](https://github.com/st2020-2020/YunXia/releases/tag/v0.8.0-beta)** 换上全新的「彩匣」界面，并修复打开已锁定的保险箱会闪退的问题。0.4.5-beta 及以上版本可直接在应用内更新。
+> **[0.8.1-beta](https://github.com/st2020-2020/YunXia/releases/tag/v0.8.1-beta)** 修复加密保险箱里的图片、视频、PDF 等文件无法预览的问题。0.8.0-beta 起换上全新的「彩匣」界面。0.4.5-beta 及以上版本可直接在应用内更新。
 > 欢迎试用并[提交问题](https://github.com/st2020-2020/YunXia/issues)。
 
 ![首页、文件夹、传输和深色模式](docs/images/screens.jpg)
@@ -66,7 +66,7 @@
 
 ## 下载安装
 
-需要 Android 8.0 或更高版本。请下载 [yunxia-0.8.0-beta.apk](https://github.com/st2020-2020/YunXia/releases/download/v0.8.0-beta/yunxia-0.8.0-beta.apk)，在手机上打开安装。其他版本见 [Releases](https://github.com/st2020-2020/YunXia/releases)。
+需要 Android 8.0 或更高版本。请下载 [yunxia-0.8.1-beta.apk](https://github.com/st2020-2020/YunXia/releases/download/v0.8.1-beta/yunxia-0.8.1-beta.apk)，在手机上打开安装。其他版本见 [Releases](https://github.com/st2020-2020/YunXia/releases)。
 
 - 已安装本仓库发布的 0.2.0-beta、0.3.0-beta、0.4.0-beta、0.4.1-beta、0.4.2-beta、0.4.3-beta、0.4.4-beta、0.4.5-beta、0.4.6-beta 或 0.5.0-beta 时，直接安装新 APK 即可。CI 使用相同的签名证书和更高的版本号。账号、收藏、传输记录和偏好设置保留。
 - 从 0.4.0-beta 之前的版本升级时，会清除缺少账号标识的上次上传目录。首次上传请核对目录，后续按账号记忆。

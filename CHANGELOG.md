@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.8.1-beta] - 2026-12-25
+
+### 修复
+
+- 修复加密保险箱里的图片、视频、音频、PDF 和表格无法预览、缩略图不显示的问题（0.7.0-beta 起）。文本预览和下载不受影响，云端文件没有问题，升级后即可直接查看。
+
+### 说明
+
+- 保险箱的缩略图需要下载整张原图，再在手机上解密生成。图片较多时建议连接 Wi-Fi，或关闭「设置 → 流量与费用 → 显示缩略图」。
+
 ## [0.8.0-beta] - 2026-12-24
 
 ### 全新界面「彩匣」
@@ -191,7 +201,8 @@
 - 设置：生物识别应用锁、主题与动态取色、传输与分享默认值
 - 权限不足时给出缺少的 RAM 权限并生成授权策略
 
-[Unreleased]: https://github.com/st2020-2020/YunXia/compare/v0.8.0-beta...HEAD
+[Unreleased]: https://github.com/st2020-2020/YunXia/compare/v0.8.1-beta...HEAD
+[0.8.1-beta]: https://github.com/st2020-2020/YunXia/compare/v0.8.0-beta...v0.8.1-beta
 [0.8.0-beta]: https://github.com/st2020-2020/YunXia/compare/v0.7.0-beta...v0.8.0-beta
 [0.7.0-beta]: https://github.com/st2020-2020/YunXia/compare/v0.6.0-beta...v0.7.0-beta
 [0.6.0-beta]: https://github.com/st2020-2020/YunXia/compare/v0.5.0-beta...v0.6.0-beta
